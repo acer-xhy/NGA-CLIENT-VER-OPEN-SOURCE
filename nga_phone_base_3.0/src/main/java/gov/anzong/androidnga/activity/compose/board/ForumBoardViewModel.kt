@@ -69,6 +69,11 @@ object ForumBoardViewModel : ViewModel() {
         }
     }
 
+    /** 收藏页拖动排序后回写顺序，下一次进入按新顺序展示 */
+    fun applyBookmarkOrder(orderIds: List<String>) {
+        forumBoardModel.applyBookmarkOrder(orderIds)
+    }
+
     fun showTopicList(board: BoardEntity) {
         val fid = board.fid
         val stid = board.stid

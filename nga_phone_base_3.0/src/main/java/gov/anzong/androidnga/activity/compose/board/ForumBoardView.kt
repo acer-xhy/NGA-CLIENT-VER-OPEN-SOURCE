@@ -1,7 +1,9 @@
 package gov.anzong.androidnga.activity.compose.board
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,13 +18,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -69,7 +83,8 @@ fun ForumBoardGroupView(board: BoardEntity) {
 @Composable
 private fun ForumBoardGridItemView(
     child: BoardEntity,
-    forumBoardViewModel: ForumBoardViewModel
+    forumBoardViewModel: ForumBoardViewModel,
+    highlighted: Boolean = false
 ) {
     val paddingValue = 4.dp
     val imageSize = 48.dp
@@ -79,7 +94,19 @@ private fun ForumBoardGridItemView(
         modifier = Modifier
             .padding(paddingValue)
             .fillMaxWidth()
-            .clickable {
+            .then(
+                if (highlighted) {
+                    Modifier
+                        .background(Color(0x1F000000), RoundedCornerShape(10.dp))
+                        .graphicsLayer {
+                            scaleX = 1.06f
+                            scaleY = 1.06f
+                        }
+                } else {
+                    Modifier
+                }
+            )
+            .clickable(enabled = !highlighted) {
                 forumBoardViewModel.showTopicList(child)
             }
     ) {
@@ -129,26 +156,95 @@ private fun getResId(board: BoardEntity): Int {
         .getIdentifier(resName, "drawable", ContextUtils.getContext().packageName)
 }
 
+/**
+ * 收藏页：长按分类后拖动排序，松手时按新顺序写回 board_bookmark.json。
+ *
+ * 拖动期间只改本地 state，让位与跟手都在内存里完成；松手才提交给 Model 落盘，
+ * 避免每跨一格就写一次文件。
+ */
 @Composable
 fun ForumBoardBookmarkContent(bookmark: BoardEntity, forumBoardViewModel: ForumBoardViewModel) {
     val bookmarkSize by forumBoardViewModel.bookmarkSizeLiveData.observeAsState()
     val maxColumn = 3
+    val gridState = rememberLazyGridState()
+    val itemsState = remember { mutableStateListOf<BoardEntity>() }
+
+    // 收藏增删会改变数量，这里按持久化顺序重新同步；
+    // 拖动过程中数量不变，不会打断当前手势。
+    LaunchedEffect(bookmarkSize, bookmark.children?.size) {
+        val source = bookmark.children.orEmpty()
+        if (source.size != itemsState.size || source.map { it.id } != itemsState.map { it.id }) {
+            itemsState.clear()
+            itemsState.addAll(source)
+        }
+    }
+
+    var draggingIndex by remember { mutableStateOf(-1) }
+    var pointer by remember { mutableStateOf(Offset.Zero) }
 
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Fixed(maxColumn),
         modifier = Modifier
             .fillMaxSize()
             .padding(start = 8.dp, end = 8.dp)
+            .pointerInput(itemsState.size) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { offset ->
+                        pointer = offset
+                        draggingIndex = findDraggedIndex(gridState, itemsState.size, offset) ?: -1
+                    },
+                    onDrag = { change, dragAmount ->
+                        if (draggingIndex >= 0) {
+                            change.consume()
+                            pointer += dragAmount
+                            val target = findDraggedIndex(gridState, itemsState.size, pointer)
+                            if (target != null && target != draggingIndex && target in itemsState.indices) {
+                                val moved = itemsState.removeAt(draggingIndex)
+                                itemsState.add(target, moved)
+                                draggingIndex = target
+                            }
+                        }
+                    },
+                    onDragEnd = {
+                        if (draggingIndex >= 0) {
+                            forumBoardViewModel.applyBookmarkOrder(itemsState.map { it.id })
+                        }
+                        draggingIndex = -1
+                    },
+                    onDragCancel = {
+                        draggingIndex = -1
+                    }
+                )
+            }
     ) {
-        val children = bookmark.children.orEmpty()
-        items(minOf(bookmarkSize ?: children.size, children.size)) { index ->
-            ForumBoardGridItemView(children[index], forumBoardViewModel)
+        items(itemsState.size) { index ->
+            ForumBoardGridItemView(
+                itemsState[index],
+                forumBoardViewModel,
+                highlighted = index == draggingIndex
+            )
         }
         item(span = { GridItemSpan(maxColumn) }) {
             val paddingValues = WindowInsets.navigationBars.asPaddingValues()
             Spacer(modifier = Modifier.height(paddingValues.calculateBottomPadding()))
         }
     }
+}
+
+/**
+ * 命中测试：把指针位置落到当前可见的格子上，返回对应的数据索引。
+ * 落在末尾的占位项或空白处时返回 null。
+ */
+private fun findDraggedIndex(state: LazyGridState, itemCount: Int, position: Offset): Int? {
+    val info = state.layoutInfo.visibleItemsInfo.firstOrNull { item ->
+        item.index < itemCount &&
+            position.x >= item.offset.x.toFloat() &&
+            position.x <= (item.offset.x + item.size.width).toFloat() &&
+            position.y >= item.offset.y.toFloat() &&
+            position.y <= (item.offset.y + item.size.height).toFloat()
+    }
+    return info?.index
 }
 
 @Composable

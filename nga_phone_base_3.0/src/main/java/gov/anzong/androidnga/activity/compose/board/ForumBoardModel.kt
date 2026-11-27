@@ -185,6 +185,27 @@ class ForumBoardModel {
         saveBookmarkBoard()
     }
 
+    /**
+     * 按传入的 id 顺序重排收藏列表并落盘，供拖动排序使用。
+     * 未出现在 orderIds 里的条目按原顺序补在末尾，避免并发增删时丢条目。
+     */
+    fun applyBookmarkOrder(orderIds: List<String>) {
+        val children = bookmarkBoard.children ?: return
+        if (children.size <= 1) {
+            return
+        }
+        val byId = children.associateBy { it.id }
+        val reordered = ArrayList<BoardEntity>(children.size)
+        orderIds.forEach { id -> byId[id]?.let { reordered.add(it) } }
+        children.forEach { if (!reordered.contains(it)) reordered.add(it) }
+        if (reordered.size != children.size || reordered == children) {
+            return
+        }
+        children.clear()
+        children.addAll(reordered)
+        saveBookmarkBoard()
+    }
+
     suspend fun loadIncrementalBoardList(): List<BoardEntity> {
         val forumsListBean = ForumBoardRepository.requestRemoteBoardList(ContextUtils.getContext())
         val addChildList: MutableList<BoardEntity> = mutableListOf()
