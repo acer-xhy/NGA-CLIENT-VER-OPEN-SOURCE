@@ -1,9 +1,6 @@
 package gov.anzong.androidnga.activity;
 
-import android.content.ActivityNotFoundException;
 import android.content.Context;
-import android.content.Intent;
-import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
@@ -116,16 +113,6 @@ public class AboutActivity extends MaterialAboutActivity {
                 .text("版本")
                 .subText(BuildConfig.VERSION_NAME)
                 .icon(R.drawable.ic_about)
-                .setOnClickAction(() -> {
-                    try {
-                        String url = "market://details?id=" + getPackageName();
-                        Intent intent = new Intent("android.intent.action.VIEW");
-                        intent.setData(Uri.parse(url));
-                        startActivity(intent);
-                    } catch (ActivityNotFoundException e) {
-                        //FunctionUtils.openUrlByDefaultBrowser(AboutActivity.this, "https://www.coolapk.com/apk/gov.anzong.androidnga");
-                    }
-                })
                 .build());
 
         builder.addItem(new MaterialAboutActionItem.Builder()
