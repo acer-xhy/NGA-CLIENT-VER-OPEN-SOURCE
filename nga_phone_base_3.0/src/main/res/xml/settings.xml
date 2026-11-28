@@ -74,6 +74,11 @@
             android:title="屏蔽规则" />
 
         <PreferenceScreen
+            android:fragment="sp.phone.ui.fragment.SettingsDatabaseFragment"
+            android:key="key_database_usage"
+            android:title="数据库占用" />
+
+        <PreferenceScreen
             android:key="key_clear_cache"
             android:title="清除缓存"/>
 
