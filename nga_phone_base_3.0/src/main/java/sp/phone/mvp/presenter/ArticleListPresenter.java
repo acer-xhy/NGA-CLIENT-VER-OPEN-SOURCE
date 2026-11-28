@@ -337,13 +337,6 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
     }
 
     @Override
-    public void cachePage() {
-        if (mThreadData != null) {
-            mBaseModel.cachePage(mRequestParam, mThreadData.getRawData());
-        }
-    }
-
-    @Override
     public void loadCachePage() {
 
     }
