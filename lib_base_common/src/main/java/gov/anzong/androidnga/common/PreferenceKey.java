@@ -44,6 +44,13 @@ public class PreferenceKey {
 
     public static final String USER_ACTIVE_INDEX = "user_active_index";
 
+    /**
+     * 账号列表的整份快照（fastjson2 序列化的 List&lt;User&gt;）。
+     * 启动时用它同步还原内存，让 Application 早期就能拿到账号和 cookie，
+     * 不必等后台读库；读库完成后再按库里的数据校正一次。
+     */
+    public static final String KEY_USER_SNAPSHOT = "user_snapshot";
+
     public static final String SORT_BY_POST = "sort_by_post";
 
     public static final String PREF_USER = "pref_user";

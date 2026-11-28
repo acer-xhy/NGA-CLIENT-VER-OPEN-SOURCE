@@ -32,6 +32,11 @@ android {
     }
 }
 
+ksp {
+    // 导出数据库 schema（JSON）到 lib_bu_account/schemas/，供版本间 diff 与迁移测试使用
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     implementation project(':lib_base_common')
     implementation libs.material3

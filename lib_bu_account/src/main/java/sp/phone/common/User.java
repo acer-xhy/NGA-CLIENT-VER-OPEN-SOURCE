@@ -29,6 +29,13 @@ public class User implements JavaBean {
     @ColumnInfo(name = "avatar_url")
     public String mAvatarUrl;
 
+    /**
+     * 账号在列表中的位置。以前顺序只存在于内存列表（DB 读回来是 rowid 顺序，未定义），
+     * 现在显式落库，让「哪个账号排第几」成为可信约定。
+     */
+    @ColumnInfo(name = "sort_order", defaultValue = "0")
+    public int mSortOrder;
+
     public User() {
     }
 

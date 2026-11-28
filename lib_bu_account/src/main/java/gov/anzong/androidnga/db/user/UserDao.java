@@ -16,7 +16,7 @@ import sp.phone.common.User;
 @Dao
 public interface UserDao {
 
-    @Query("SELECT * from users")
+    @Query("SELECT * from users ORDER BY sort_order ASC")
     List<User> loadUser();
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
