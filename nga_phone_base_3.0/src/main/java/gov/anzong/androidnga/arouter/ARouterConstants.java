@@ -15,6 +15,9 @@ public class ARouterConstants {
 
     public static final String ACTIVITY_TOPIC_CONTENT = "/activity/topic_content";
 
+    /** 只看某人 / 只看楼主：独立页面，完全走网络 */
+    public static final String ACTIVITY_AUTHOR_ONLY = "/activity/author_only";
+
     public static final String ACTIVITY_TOPIC_LIST = com.justwen.androidnga.base.activity.ARouterConstants.ACTIVITY_THREAD_LIST;
 
     public static final String ACTIVITY_SEARCH = "/activity/search";

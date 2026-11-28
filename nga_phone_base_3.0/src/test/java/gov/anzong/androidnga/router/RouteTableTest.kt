@@ -25,6 +25,7 @@ class RouteTableTest {
         BaseRouteConstants.ACTIVITY_MESSAGE_DETAIL,
         ARouterConstants.ACTIVITY_TOPIC_LIST,
         ARouterConstants.ACTIVITY_TOPIC_CONTENT,
+        ARouterConstants.ACTIVITY_AUTHOR_ONLY,
         ARouterConstants.ACTIVITY_POST,
         ARouterConstants.ACTIVITY_SEARCH,
         ARouterConstants.ACTIVITY_NOTIFICATION,

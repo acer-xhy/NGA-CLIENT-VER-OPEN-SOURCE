@@ -85,6 +85,11 @@ public class ArticleListParam implements Parcelable, Cloneable {
         return authorId;
     }
 
+    /** 只看某人（含只看楼主）：服务端按 authorid 过滤，totalRows 是该作者的发言数，页数按 20 条/页算 */
+    public boolean isAuthorFiltered() {
+        return authorId != 0;
+    }
+
     @Override
     public boolean equals(Object obj) {
         if (obj instanceof ArticleListParam) {

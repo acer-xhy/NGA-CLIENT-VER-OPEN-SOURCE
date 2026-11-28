@@ -36,6 +36,7 @@ object NgaRouteTable {
         // 帖子
         ARouterConstants.ACTIVITY_TOPIC_LIST to "gov.anzong.androidnga.activity.TopicListActivity",
         ARouterConstants.ACTIVITY_TOPIC_CONTENT to "gov.anzong.androidnga.activity.ArticleListActivity",
+        ARouterConstants.ACTIVITY_AUTHOR_ONLY to "gov.anzong.androidnga.activity.AuthorOnlyActivity",
         ARouterConstants.ACTIVITY_POST to "gov.anzong.androidnga.activity.PostActivity",
         // 搜索 / 通知
         ARouterConstants.ACTIVITY_SEARCH to "gov.anzong.androidnga.activity.compose.SearchActivity",
