@@ -4,7 +4,6 @@ import com.alibaba.fastjson2.JSON
 import gov.anzong.androidnga.account.AccountDataScope
 import gov.anzong.androidnga.base.util.ContextUtils
 import gov.anzong.androidnga.base.util.PreferenceUtils
-import gov.anzong.androidnga.base.utils.ThreadProvider
 import gov.anzong.androidnga.common.PreferenceKey
 import gov.anzong.androidnga.core.board.data.Board
 import gov.anzong.androidnga.core.board.data.BoardEntity
@@ -32,13 +31,16 @@ class ForumBoardModel {
         val context = ContextUtils.getContext()
         bookmarkBoard = ForumBoardRepository.loadBookmarkBoardList(context)
         localBoardList = ForumBoardRepository.loadLocalBoardList(context)
+        initIconUrlHost()
+        transferBookmarkBoards()
+        // 必须在 initBoardMap 之前回填：initBoardMap 会按 fid/stid 重算收藏图标，
+        // 若先执行，内存里 iconUrl 已非空，就看不出磁盘上缺字段了。
+        hydrateBookmarkBoards()
         boardList.add(bookmarkBoard)
         boardList.addAll(localBoardList)
-        initIconUrlHost()
         boardList.forEach {
             initBoardMap(it, null)
         }
-        transferBookmarkBoards()
     }
 
     private fun initIconUrlHost() {
@@ -48,6 +50,10 @@ class ForumBoardModel {
     }
 
     private fun initIconUrl(boardEntity: BoardEntity) {
+        // 持久化数据已完整时直接使用，避免每次启动用模板地址覆盖服务端下发的图标。
+        if (boardEntity.iconUrl.isNotBlank()) {
+            return
+        }
         if (boardEntity.stid != 0) {
             boardEntity.iconUrl = String.format(iconUrlStid, boardEntity.stid)
         } else if (boardEntity.fid != 0) {
@@ -97,12 +103,13 @@ class ForumBoardModel {
     }
 
     private fun saveBookmarkBoard() {
+        val context = ContextUtils.getContext()
         val scopeKey = AccountDataScope.currentScopeKey()
-        ThreadProvider.runOnSingleThread {
-            ForumBoardRepository.writeBookmarkBoard(
-                ContextUtils.getContext(), bookmarkBoard.children!!.toList(), scopeKey
-            )
-        }
+        ForumBoardRepository.writeBookmarkBoard(
+            context, bookmarkBoard.children!!.toList(), scopeKey
+        )
+        // 以刚写入的本地文件为唯一来源回读，内存不再保留一份"可能不同"的收藏数据。
+        reloadBookmarkBoard()
     }
 
     /**
@@ -125,12 +132,18 @@ class ForumBoardModel {
 
     fun addBookmarkBoard(name: String, fid: Int, stid: Int, head: String? = null): Int {
         val id = generateBoardId(fid, stid)
+        val source = findSourceBoard(fid, stid)
         val boardEntity = BoardEntity().also {
-            it.fid = fid
-            it.stid = stid
-            it.id = id!!
-            it.name = name
-            it.head = head
+            it.fid = source?.fid ?: fid
+            it.stid = source?.stid ?: stid
+            it.id = generateBoardId(it.fid, it.stid) ?: id!!
+            it.name = source?.name?.takeIf { boardName -> boardName.isNotBlank() } ?: name
+            it.iconUrl = source?.iconUrl.orEmpty()
+            it.head = source?.head ?: head
+            it.type = BoardEntity.BoardType.BOARD
+        }
+        if (boardEntity.iconUrl.isBlank()) {
+            initIconUrl(boardEntity)
         }
         bookmarkBoard.children?.let {
             if (!it.contains(boardEntity)) {
@@ -140,6 +153,61 @@ class ForumBoardModel {
             }
         }
         return 0
+    }
+
+    /**
+     * 收藏只保存一个轻量条目，但图标和版头同样属于收藏数据。
+     * 启动时从本地完整板块树回填历史收藏缺失的字段，避免旧数据继续残缺。
+     */
+    private fun hydrateBookmarkBoards() {
+        val children = bookmarkBoard.children ?: return
+        var changed = false
+        children.forEach { bookmark ->
+            val source = findSourceBoard(bookmark.fid, bookmark.stid) ?: return@forEach
+            if (source.iconUrl.isBlank()) {
+                initIconUrl(source)
+            }
+            if (bookmark.name.isBlank() && source.name.isNotBlank()) {
+                bookmark.name = source.name
+                changed = true
+            }
+            if (bookmark.iconUrl.isBlank() && source.iconUrl.isNotBlank()) {
+                bookmark.iconUrl = source.iconUrl
+                changed = true
+            }
+            if (bookmark.head.isNullOrBlank() && !source.head.isNullOrBlank()) {
+                bookmark.head = source.head
+                changed = true
+            }
+        }
+        if (changed) {
+            saveBookmarkBoard()
+        }
+    }
+
+    /**
+     * 只在普通板块树里找源数据。收藏节点本身也可能在 boardMap 中，
+     * 不能拿它回填自己，否则空字段会一直是空的。
+     */
+    private fun findSourceBoard(fid: Int, stid: Int): BoardEntity? {
+        if (fid == 0 && stid == 0) {
+            return null
+        }
+        fun search(boards: List<BoardEntity>): BoardEntity? {
+            for (board in boards) {
+                if (board.type == BoardEntity.BoardType.BOOKMARK) {
+                    continue
+                }
+                if (board.fid == fid && board.stid == stid) {
+                    return board
+                }
+                board.children?.let { children ->
+                    search(children)?.let { return it }
+                }
+            }
+            return null
+        }
+        return search(localBoardList)
     }
 
     fun removeBookmarkBoard(fid: Int, stid: Int): Int {
@@ -227,9 +295,14 @@ class ForumBoardModel {
     }
 
     suspend fun loadIncrementalBoardList(): List<BoardEntity> {
-        val forumsListBean = ForumBoardRepository.requestRemoteBoardList(ContextUtils.getContext())
+        val context = ContextUtils.getContext()
+        // 远端结果先落到 board_list_remote.json，后续一律从本地缓存解析。
+        if (ForumBoardRepository.requestRemoteBoardList(context) == null) {
+            return emptyList()
+        }
+        val forumsListBean = ForumBoardRepository.loadRemoteBoardList(context) ?: return emptyList()
         val addChildList: MutableList<BoardEntity> = mutableListOf()
-        forumsListBean?.let {
+        forumsListBean.let {
             if (!it.forum_icon_pre.isNullOrEmpty()) {
                 PreferenceUtils.putData(PreferenceKey.BOARD_ICON_URL, it.forum_icon_pre)
             }
@@ -272,16 +345,21 @@ class ForumBoardModel {
     }
 
     private fun saveData() {
-        ThreadProvider.runOnSingleThread {
-            // 只能持久化「顶层板块（含 children）」的层级结构。
-            // 历史实现写的是 boardMap.values（扁平化的全部板块），下次启动会被当成顶层 tab 读回，
-            // 其中普通板块 children 为 null，导致切 tab 时 ForumBoardView 的 children!! 抛 NPE。
-            // 另外必须排除「我的收藏」节点：它由 board_bookmark.json 单独维护，
-            // 写进本地板块列表会让下次启动多出一个空的收藏 tab。
-            ForumBoardRepository.writeLocalBoardList(
-                ContextUtils.getContext(),
-                boardList.filterNot { it.type == BoardEntity.BoardType.BOOKMARK }
-            )
+        // 先把合并结果原子写入本地，再整棵从本地回读，保证运行期用的就是持久化数据。
+        ForumBoardRepository.writeLocalBoardList(
+            ContextUtils.getContext(),
+            boardList.filterNot { it.type == BoardEntity.BoardType.BOOKMARK }
+        )
+        val loaded = ForumBoardRepository.loadLocalBoardList(ContextUtils.getContext())
+        localBoardList.clear()
+        localBoardList.addAll(loaded)
+        boardList.clear()
+        boardList.add(bookmarkBoard)
+        boardList.addAll(localBoardList)
+        boardMap.clear()
+        initIconUrlHost()
+        boardList.forEach {
+            initBoardMap(it, null)
         }
     }
 

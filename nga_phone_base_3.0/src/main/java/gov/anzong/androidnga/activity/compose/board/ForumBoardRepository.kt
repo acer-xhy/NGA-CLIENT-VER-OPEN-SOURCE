@@ -187,7 +187,7 @@ object ForumBoardRepository {
         val boardJson = JSON.toJSONString(boardList)
         val fileName = BOARD_FILE_NAME
         val dataFile = File(context.filesDir, fileName)
-        Files.writeFile(dataFile, boardJson)
+        Files.writeFileAtomic(dataFile, boardJson)
     }
 
     suspend fun requestRemoteBoardList(context: Context): ForumsListBean? {
@@ -221,7 +221,7 @@ object ForumBoardRepository {
         val fileName = BOARD_REMOTE_FILE_NAME
         val dataFile = File(context.filesDir, fileName)
         PreferenceUtils.putData(BOARD_LOCAL_VERSION_KEY, BOARD_LOCAL_VERSION_CURRENT)
-        Files.writeFile(dataFile, boardJson)
+        Files.writeFileAtomic(dataFile, boardJson)
     }
 
 }

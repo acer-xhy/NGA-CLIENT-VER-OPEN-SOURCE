@@ -119,6 +119,8 @@ public class TopicHistoryManager {
                 .edit()
                 .putString(AccountDataScope.INSTANCE.scopedKeyFor(PreferenceKey.KEY_TOPIC_HISTORY, mLoadedUid), topicStr)
                 .apply();
+        // 更新后只认本地落盘结果，避免调用方继续使用刚改过的旧内存列表。
+        mTopicList = load(mLoadedUid);
     }
 
 }

@@ -111,6 +111,8 @@ object ForumBoardViewModel : ViewModel() {
             val result = job.await()
             if (result.isNotEmpty()) {
                 forumBoardModel.mergeBoardList(result)
+                // merge 后模型已从本地文件回读，这里把新的本地结果推给界面。
+                boardLiveData.postValue(forumBoardModel.loadBoardData().toList())
             }
             PreferenceUtils.putData(BOARD_REMOTE_REQUEST_TIME_KEY, System.currentTimeMillis())
         }

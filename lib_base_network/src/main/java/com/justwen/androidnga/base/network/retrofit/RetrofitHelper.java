@@ -71,6 +71,8 @@ public class RetrofitHelper {
         if (TextUtils.isEmpty(mUserAgent)) {
             mUserAgent = WebSettings.getDefaultUserAgent(context);
             PreferenceUtils.putData(PreferenceKey.USER_AGENT, mUserAgent);
+            // 写完从本地 SP 回读，后续请求只认持久化配置。
+            mUserAgent = sp.getString(PreferenceKey.USER_AGENT, mUserAgent);
         }
 
     }

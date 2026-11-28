@@ -79,7 +79,7 @@ class SearchModel {
                 }
             }
             saveHistory(searchMode, keyList)
-            return keyList.toList()
+            return readHistory(searchMode).toList()
         }
         return null
     }
@@ -88,7 +88,7 @@ class SearchModel {
         val keyList = getHistoryKeyList(searchMode)
         if (keyList.remove(key)) {
             saveHistory(searchMode, keyList)
-            return keyList.toList()
+            return readHistory(searchMode).toList()
         } else {
             return null
         }
