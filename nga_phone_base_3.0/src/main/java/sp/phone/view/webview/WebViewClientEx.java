@@ -4,6 +4,8 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
@@ -27,6 +29,12 @@ import sp.phone.util.StringUtils;
 public class WebViewClientEx extends WebViewClient {
 
     private List<String> mImgUrlList;
+
+    /**
+     * 是否把图片请求转交 Glide。只由正文 WebView 打开：登录页等 WebView 复用同一个
+     * WebViewClient 实现，那里的图片可能依赖 Cookie 会话，交给 Glide 只会多一次失败回退。
+     */
+    private boolean mInterceptWebImages;
 
 
     private static final String NGA_USER_PROFILE_END = "&";
@@ -81,6 +89,26 @@ public class WebViewClientEx extends WebViewClient {
 
     public void setImgUrls(List<String> list) {
         mImgUrlList = list;
+    }
+
+    public void setInterceptWebImages(boolean interceptWebImages) {
+        mInterceptWebImages = interceptWebImages;
+    }
+
+    /**
+     * 正文里的图片统一交给 Glide 取，命中磁盘缓存直接复用，未命中也只下载一份。
+     * 这个方法运行在 WebView 的非 UI 线程，阻塞等待 Glide 是允许的，超时与异常都在
+     * {@link WebImageInterceptor} 内部收敛成 null，回到 WebView 的原始加载逻辑。
+     */
+    @Override
+    public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+        if (mInterceptWebImages && view != null && WebImageInterceptor.isImageRequest(request)) {
+            WebResourceResponse response = WebImageInterceptor.load(view.getContext(), request);
+            if (response != null) {
+                return response;
+            }
+        }
+        return super.shouldInterceptRequest(view, request);
     }
 
     private boolean overrideProfileUrlLoading(Context context, String url) {

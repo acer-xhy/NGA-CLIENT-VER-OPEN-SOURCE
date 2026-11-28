@@ -56,6 +56,8 @@ public class LocalWebView extends WebViewEx implements DownloadListener {
     public void setLocalMode() {
         mWebViewClientEx = new WebViewClientEx();
         setWebViewClient(mWebViewClientEx);
+        // 正文图片交给 Glide，统一走 image_manager_disk_cache 这一份缓存
+        mWebViewClientEx.setInterceptWebImages(true);
 
         WebSettings settings = getSettings();
         settings.setJavaScriptEnabled(true);
