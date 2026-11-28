@@ -160,6 +160,18 @@ class ThreadPostInfo : JavaBean {
      */
     @JvmField
     var attachInfo: List<AttachmentData> = emptyList()
+
+    /**
+     * 本地缓存专用：这一楼在云端已经被删掉，界面上只做标注，本地数据不删
+     */
+    @JvmField
+    var remoteDeleted = false
+
+    /**
+     * 本地缓存专用：这一楼被云端改过时，改动前正文的 HTML 快照
+     */
+    @JvmField
+    var previousHtml: String? = null
 }
 
 enum class ClientModel(val modelName: String) {

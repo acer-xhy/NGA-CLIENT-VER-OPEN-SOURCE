@@ -4,6 +4,11 @@ plugins {
     alias(libs.plugins.compose.compiler)
 }
 
+ksp {
+    // 缓存库 schema 导出到 schemas/，与账号库一样用于版本间 diff 和迁移测试
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 
 def static getDate() {
     def date = new Date()
@@ -232,8 +237,9 @@ dependencies {
 
     implementation project(':lib_module_debug')
 
-    // database：app 模块本身没有 Room 实体/DAO（Room 相关代码集中在 lib_bu_account），
-    // 这里原本还挂着 room-compiler 的 javac+kapt 两套处理器，属于无用的空转，已移除
+    // database：账号库在 lib_bu_account；缓存库（cache_database.db）在本模块，实体与 DAO 在 db/cache 下
+    implementation "androidx.room:room-runtime:$room_version"
+    ksp "androidx.room:room-compiler:$room_version"
 
     // kotlin
     implementation "androidx.core:core-ktx:$core_ktx_version"
