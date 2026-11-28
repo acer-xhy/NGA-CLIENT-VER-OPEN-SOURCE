@@ -56,7 +56,6 @@
             </intent-filter>
         </activity>
 
-        <activity android:screenOrientation="portrait" android:name=".activity.ProfileActivity" />
         <activity android:screenOrientation="portrait"
             android:name=".activity.PostActivity"
             android:configChanges="orientation|screenSize"

@@ -61,8 +61,10 @@ class ThreadInfoAppParse {
             }
             parseUserInfo(postInfo, result, iHtmlConfigService)
             postInfo.isThreadAuthor = postInfo.authorId == threadBean.tauthorid
-            postInfo.formatHtml =
-                HtmlConvertFactory.convert(postInfo, basicInfo, iHtmlConfigService)
+            if (iHtmlConfigService != null) {
+                postInfo.formatHtml =
+                    HtmlConvertFactory.convert(postInfo, basicInfo, iHtmlConfigService)
+            }
 
             postInfoList.add(postInfo)
         }

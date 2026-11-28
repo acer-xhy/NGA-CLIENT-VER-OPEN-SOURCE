@@ -7,6 +7,8 @@ import android.text.Spanned;
 import android.text.style.BackgroundColorSpan;
 import android.text.style.StyleSpan;
 
+import androidx.activity.OnBackPressedCallback;
+
 import gov.anzong.androidnga.R;
 import gov.anzong.androidnga.arouter.ARouterConstants;
 import sp.phone.param.ParamKey;
@@ -41,6 +43,16 @@ public class PostActivity extends BaseActivity {
         compatActivityAdjustResize(this);
 
         getSupportFragmentManager().beginTransaction().replace(R.id.content, mPostFragment).commit();
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (!mPostFragment.onBackPressed()) {
+                    setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                }
+            }
+        });
     }
 
     @Override
@@ -85,10 +97,4 @@ public class PostActivity extends BaseActivity {
         return act;
     }
 
-    @Override
-    public void onBackPressed() {
-        if (!mPostFragment.onBackPressed()) {
-            super.onBackPressed();
-        }
-    }
 }

@@ -1,0 +1,53 @@
+{
+  "attachPrefix": "https://img.nga.cn/attachments/",
+  "code": 0,
+  "currentPage": 1,
+  "fid": -7,
+  "forum_bit": 0,
+  "forum_name": "网事杂谈",
+  "hot_post": "",
+  "html_head_extra": "",
+  "is_forum_admin": 0,
+  "msg": "",
+  "perPage": 20,
+  "result": [
+    {
+      "alterinfo": "",
+      "attches": "",
+      "author": {
+        "avatar": "https://img.nga.cn/avatar/000.png",
+        "buffs": {},
+        "member": "学徒",
+        "postnum": 12,
+        "rvrc": "10",
+        "signature": "test signature",
+        "uid": 12345,
+        "username": "tester",
+        "yz": 0
+      },
+      "comment_to_id": "",
+      "content": "test content",
+      "fid": -7,
+      "follow": 0,
+      "from_client": "",
+      "isTieTiao": false,
+      "is_user_quote": 0,
+      "lou": 0,
+      "pid": 10001,
+      "postdate": "2026-11-28 10:00:00",
+      "postdatetimestamp": 0,
+      "subject": "test subject",
+      "tid": 10001,
+      "type": 0,
+      "vote": "",
+      "vote_bad": 0,
+      "vote_good": 0
+    }
+  ],
+  "tauthor": "tester",
+  "tauthorid": 12345,
+  "tmisc_bit1": 0,
+  "totalPage": 1,
+  "tsubject": "test subject",
+  "vrows": 1
+}

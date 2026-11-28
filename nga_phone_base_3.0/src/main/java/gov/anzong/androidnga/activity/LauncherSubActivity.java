@@ -4,6 +4,8 @@ import android.app.Fragment;
 import android.content.Intent;
 import android.os.Bundle;
 
+import androidx.activity.OnBackPressedCallback;
+
 import gov.anzong.androidnga.R;
 import gov.anzong.androidnga.ui.fragment.BasePreferenceFragment;
 import sp.phone.ui.fragment.BaseFragment;
@@ -19,6 +21,15 @@ public class LauncherSubActivity extends BaseActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_toolbar_template);
         setupToolbar();
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (mBaseFragment == null || !mBaseFragment.onBackPressed()) {
+                    setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                }
+            }
+        });
         String fragmentStr = intent.getStringExtra("fragment");
         if (fragmentStr != null) {
             commitFragment(fragmentStr);
@@ -45,10 +56,4 @@ public class LauncherSubActivity extends BaseActivity {
         }
     }
 
-    @Override
-    public void onBackPressed() {
-        if (mBaseFragment == null || !mBaseFragment.onBackPressed()) {
-            super.onBackPressed();
-        }
-    }
 }

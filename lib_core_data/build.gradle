@@ -29,4 +29,6 @@ android {
 
 dependencies {
     implementation project(':lib_base_common')
+
+    testImplementation 'junit:junit:4.13.2'
 }

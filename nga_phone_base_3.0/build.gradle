@@ -122,6 +122,8 @@ android {
     lint {
         abortOnError false
         disable.add('MissingTranslation')
+        // AGP 9.5.2 的 SarifReporter 在本工程会越界崩溃，保留 XML/HTML 报告即可
+        sarifReport = false
     }
     buildFeatures {
         compose true
