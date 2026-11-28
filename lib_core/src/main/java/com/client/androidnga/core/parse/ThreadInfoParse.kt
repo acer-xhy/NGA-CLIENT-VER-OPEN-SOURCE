@@ -138,6 +138,7 @@ class ThreadInfoParse() {
             tid = pageBean.tid
             fid = pageBean.fid
             authorId = pageBean.authorid
+            replies = pageBean.replies
             subject = pageBean.subject
         }
     }
