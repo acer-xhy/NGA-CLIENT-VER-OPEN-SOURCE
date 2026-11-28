@@ -102,6 +102,18 @@
 
     </FrameLayout>
 
+    <TextView
+        android:id="@+id/tv_cache_state"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:paddingTop="2dp"
+        android:paddingBottom="2dp"
+        android:textColor="@color/text_color_disabled"
+        android:textSize="12sp"
+        android:visibility="gone" />
+
 
     <LinearLayout
         android:layout_width="match_parent"

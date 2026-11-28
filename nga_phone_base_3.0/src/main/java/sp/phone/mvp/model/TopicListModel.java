@@ -1,11 +1,5 @@
 package sp.phone.mvp.model;
 
-import com.alibaba.fastjson2.JSON;
-
-import org.apache.commons.io.FileUtils;
-
-import java.io.File;
-import java.io.IOException;
 import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
 import java.util.ArrayList;
@@ -13,8 +7,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import gov.anzong.androidnga.base.util.ContextUtils;
 import gov.anzong.androidnga.base.util.ThreadUtils;
+import gov.anzong.androidnga.db.cache.CacheDatabase;
+import gov.anzong.androidnga.db.cache.CacheEntityMapper;
+import gov.anzong.androidnga.db.cache.CacheTopicEntity;
 import gov.anzong.androidnga.http.OnHttpCallBack;
 import io.reactivex.Observable;
 import io.reactivex.ObservableOnSubscribe;
@@ -64,26 +60,12 @@ public class TopicListModel extends BaseModel implements TopicListContract.Model
     @Override
     public void loadCache(OnHttpCallBack<TopicListInfo> callBack) {
         Observable.create((ObservableOnSubscribe<TopicListInfo>) emitter -> {
-            String path = ContextUtils.getContext().getFilesDir().getAbsolutePath() + "/cache/";
-            File[] cacheDirs = new File(path).listFiles();
-
-            if (cacheDirs == null) {
-                emitter.onError(new Exception());
-            } else {
-                TopicListInfo listInfo = new TopicListInfo();
-                for (File dir : cacheDirs) {
-                    File infoFile = new File(dir, dir.getName() + ".json");
-                    if (!infoFile.exists()) {
-                        continue;
-                    }
-                    String rawData = FileUtils.readFileToString(infoFile);
-                    ThreadPageInfo pageInfo = JSON.parseObject(rawData, ThreadPageInfo.class);
-                    if (pageInfo != null) {
-                        listInfo.addThreadPage(pageInfo);
-                    }
-                }
-                emitter.onNext(listInfo);
+            TopicListInfo listInfo = new TopicListInfo();
+            List<CacheTopicEntity> topics = CacheDatabase.getInstance().cacheDao().loadTopics();
+            for (CacheTopicEntity topic : topics) {
+                listInfo.addThreadPage(CacheEntityMapper.INSTANCE.toPageInfo(topic));
             }
+            emitter.onNext(listInfo);
             emitter.onComplete();
         }).subscribeOn(Schedulers.io()).observeOn(AndroidSchedulers.mainThread())
                 .subscribe(new BaseSubscriber<TopicListInfo>() {
@@ -192,25 +174,13 @@ public class TopicListModel extends BaseModel implements TopicListContract.Model
     @Override
     public void removeCacheTopic(ThreadPageInfo info, OnHttpCallBack<String> callBack) {
         ThreadUtils.postOnSubThread(() -> {
-            String path = ContextUtils.getContext().getFilesDir().getAbsolutePath() + "/cache/";
-            File[] cacheDirs = new File(path).listFiles();
-            if (cacheDirs == null) {
-                callBack.onError(null);
-                return;
-            }
             try {
-                for (File dir : cacheDirs) {
-                    if (dir.getName().equals(String.valueOf(info.getTid()))) {
-                        FileUtils.deleteDirectory(dir);
-                        callBack.onSuccess(null);
-                        return;
-                    }
-                }
-            } catch (IOException e) {
+                CacheDatabase.getInstance().cacheDao().removeTopic(info.getTid());
+                callBack.onSuccess(null);
+            } catch (Throwable e) {
                 e.printStackTrace();
+                callBack.onError(null);
             }
-            callBack.onError(null);
-
         });
     }
 

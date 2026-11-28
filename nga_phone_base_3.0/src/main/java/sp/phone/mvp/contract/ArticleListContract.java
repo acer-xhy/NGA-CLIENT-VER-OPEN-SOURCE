@@ -33,8 +33,6 @@ public interface ArticleListContract {
 
         void quote(ArticleListParam param, ThreadPostInfo row);
 
-        void cachePage();
-
         void loadCachePage();
     }
 
@@ -68,8 +66,6 @@ public interface ArticleListContract {
         void loadPage(ArticleListParam param, OnHttpCallBack<ThreadInfo> callBack);
 
         void loadPage(ArticleListParam param, Map<String, String> header, OnHttpCallBack<ThreadInfo> callBack);
-
-        void cachePage(ArticleListParam param, String rawData);
 
         void loadCachePage(ArticleListParam param, OnHttpCallBack<ThreadInfo> callBack);
     }

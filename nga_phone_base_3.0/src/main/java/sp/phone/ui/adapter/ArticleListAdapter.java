@@ -1,9 +1,11 @@
 package sp.phone.ui.adapter;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
+import android.text.Html;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.LayoutInflater;
@@ -58,7 +60,12 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
 
     private static final int VIEW_TYPE_NATIVE_VIEW = 1;
 
+    /** 查看缓存帖子时不允许点赞、回复等写操作 */
+    public static final String CACHE_MODE_TIP = "当前是查看缓存模式，不支持交互";
+
     private Context mContext;
+
+    private boolean mReadOnly;
 
     private FragmentManager mFragmentManager;
 
@@ -156,6 +163,11 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
         @Override
         public void onClick(View view) {
 
+            if (mReadOnly) {
+                ActivityUtils.showToast(CACHE_MODE_TIP);
+                return;
+            }
+
             ThreadPostInfo row = (ThreadPostInfo) view.getTag();
 
             Observable.create((ObservableOnSubscribe<Intent>) emitter -> {
@@ -247,6 +259,9 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
 
         TextView contentTextView;
 
+        /** 缓存状态标注：原数据 / 云端已删除 */
+        TextView cacheStateTv;
+
         public ArticleViewHolder(View itemView) {
             super(itemView);
             nickNameTV = itemView.findViewById(R.id.tv_nickName);
@@ -263,6 +278,7 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
             avatarPanel = itemView.findViewById(R.id.fl_avatar);
             detailTv = itemView.findViewById(R.id.tv_detail);
             contentTextView = itemView.findViewById(R.id.tv_content);
+            cacheStateTv = itemView.findViewById(R.id.tv_cache_state);
         }
     }
 
@@ -318,6 +334,11 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
 
     public void setMenuTogglerListener(View.OnClickListener menuTogglerListener) {
         mMenuTogglerListener = menuTogglerListener;
+    }
+
+    /** 缓存帖子以只读方式展示：回复等写操作一律拦下并提示 */
+    public void setReadOnly(boolean readOnly) {
+        mReadOnly = readOnly;
     }
 
     @Override
@@ -385,7 +406,42 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
         holder.scoreTv.setText(MessageFormat.format("{0}", row.score));
 
         holder.detailTv.setText(String.format("级别：%s   威望：%s   发帖：%s", postInfo.memberGroup, postInfo.reputation, postInfo.postCount));
+        bindCacheState(holder, row);
 
+    }
+
+    /**
+     * 本地数据与云端不一致时在楼层下方标注：
+     * - 云端改过这一楼：显示「原数据」，点开看改动前的正文
+     * - 云端删了这一楼：显示「云端已删除」，本地内容保留、整行淡出
+     */
+    private void bindCacheState(ArticleViewHolder holder, ThreadPostInfo row) {
+        holder.itemView.setAlpha(1f);
+        if (row.remoteDeleted) {
+            holder.cacheStateTv.setVisibility(View.VISIBLE);
+            holder.cacheStateTv.setText("云端已删除（本地保留原楼层）");
+            holder.cacheStateTv.setOnClickListener(null);
+            holder.itemView.setAlpha(0.6f);
+        } else if (!TextUtils.isEmpty(row.previousHtml)) {
+            holder.cacheStateTv.setVisibility(View.VISIBLE);
+            holder.cacheStateTv.setText("原数据：此楼云端已修改，点击查看修改前的内容");
+            holder.cacheStateTv.setOnClickListener(v -> showPreviousHtml(row));
+        } else {
+            holder.cacheStateTv.setVisibility(View.GONE);
+            holder.cacheStateTv.setOnClickListener(null);
+        }
+    }
+
+    private void showPreviousHtml(ThreadPostInfo row) {
+        if (mContext == null || TextUtils.isEmpty(row.previousHtml)) {
+            return;
+        }
+        CharSequence text = Html.fromHtml(row.previousHtml, Html.FROM_HTML_MODE_LEGACY);
+        new AlertDialog.Builder(mContext)
+                .setTitle("原数据（云端修改前）")
+                .setMessage(text)
+                .setPositiveButton("关闭", null)
+                .show();
     }
 
     private LocalWebView createLocalWebView() {
