@@ -61,7 +61,7 @@ class NgaAstPostView @JvmOverloads constructor(
         MaterialTheme(colorScheme = scheme) {
             CompositionLocalProvider(LocalContentColor provides textColor) {
                 if (post != null) {
-                    Column {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         NgaAstContent(post.content, textStyle = contentStyle)
                         if (PhoneConfiguration.getInstance().isShowSignature && post.signature != null) {
                             Box(

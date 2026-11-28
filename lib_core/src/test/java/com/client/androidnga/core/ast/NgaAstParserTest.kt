@@ -91,6 +91,14 @@ class NgaAstParserTest {
     }
 
     @Test
+    fun localImageSchemesAreImages() {
+        val file = NgaAstParser.parse("[img]file:///android_asset/x.png[/img]")
+        assertEquals("file:///android_asset/x.png", (file.nodes[0] as NgaNode.Image).url)
+        val content = NgaAstParser.parse("[img]content://media/1/2.jpg[/img]")
+        assertEquals("content://media/1/2.jpg", (content.nodes[0] as NgaNode.Image).url)
+    }
+
+    @Test
     fun alignSizeCollapseAndDice() {
         val document = NgaAstParser.parse(
             "[align=center][size=150%][b]title[/b][/size][/align] [collapse=剧透]hidden[/collapse] [dice]D100[/dice]"
@@ -125,6 +133,24 @@ class NgaAstParserTest {
             node = node.children.lastOrNull()
         }
         assertTrue(depth <= 32)
+    }
+
+    @Test
+    fun listItemsKeepTheirText() {
+        val closed = NgaAstParser.parse("[list][*]第一项[/*][*]第二项[/*][/list]")
+        val items = closed.nodes.firstTag("list").children
+            .filterIsInstance<NgaNode.Tagged>()
+            .filter { it.tag == "*" }
+        assertEquals(2, items.size)
+        assertTrue(items.all { it.children.isNotEmpty() })
+
+        val open = NgaAstParser.parse("[list][*]第一项[*]第二项[/list]")
+        val openItems = open.nodes.firstTag("list").children
+            .filterIsInstance<NgaNode.Tagged>()
+            .filter { it.tag == "*" }
+        assertEquals(2, openItems.size)
+        assertEquals("第一项", (openItems[0].children.single() as NgaNode.Text).text)
+        assertEquals("第二项", (openItems[1].children.single() as NgaNode.Text).text)
     }
 
     @Test

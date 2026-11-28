@@ -3,7 +3,6 @@ package gov.anzong.androidnga.ui.ast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -118,18 +116,69 @@ private fun RenderNodes(nodes: List<NgaNode>, textStyle: TextStyle) {
                 is Chunk.Inline -> {
                     val inline = buildInlineText(chunk.nodes)
                     if (inline.text.isNotEmpty()) {
-                        Text(
-                            text = inline.text,
-                            inlineContent = inline.inlineContent,
-                            style = textStyle,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        InlineLines(inline, textStyle)
                     }
                 }
                 is Chunk.Block -> RenderBlock(chunk.node, textStyle)
             }
         }
     }
+}
+
+@Composable
+private fun InlineLines(inline: InlineTextResult, textStyle: TextStyle) {
+    val lines = remember(inline.text) { splitAnnotatedLines(inline.text) }
+    Column {
+        lines.forEach { line ->
+            if (line.text.isEmpty()) {
+                Spacer(Modifier.height(18.dp))
+            } else if (inline.inlineContent.isEmpty()) {
+                Box(Modifier.fillMaxWidth()) {
+                    Text(
+                        text = line,
+                        style = textStyle,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            } else {
+                Box(Modifier.fillMaxWidth()) {
+                    Text(
+                        text = line,
+                        inlineContent = inline.inlineContent,
+                        style = textStyle,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 把 AnnotatedString 按换行拆成单行。
+ *
+ * 不在一个 Text 里塞多行：部分 Compose 版本在 AbstractComposeView + SelectionContainer
+ * 组合下会出现多行文本测量/排版异常（表现为换行被摊成竖列）。拆成单行 Text 后，
+ * 每一行都走已验证的正常路径，同时保留 span 和 inlineContent。
+ */
+private fun splitAnnotatedLines(text: AnnotatedString): List<AnnotatedString> {
+    val raw = text.text
+    if (!raw.contains('\n')) return listOf(text)
+
+    val result = mutableListOf<AnnotatedString>()
+    var start = 0
+    raw.indices.forEach { index ->
+        if (raw[index] == '\n') {
+            result.add(text.subSequence(start, index))
+            start = index + 1
+        }
+    }
+    if (start < raw.length) {
+        result.add(text.subSequence(start, raw.length))
+    } else if (result.isEmpty()) {
+        result.add(AnnotatedString(""))
+    }
+    return result
 }
 
 private fun buildChunks(nodes: List<NgaNode>): List<Chunk> {
@@ -254,7 +303,6 @@ private fun TableBlock(node: NgaNode.Tagged, textStyle: TextStyle) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
             .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         if (rows.isEmpty()) {
@@ -276,10 +324,15 @@ private fun TableBlock(node: NgaNode.Tagged, textStyle: TextStyle) {
                                     .padding(6.dp)
                             ) {
                                 val inline = buildInlineText(cell.children)
+                                val cellStyle = if (cell.tag == "th") {
+                                    MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold)
+                                } else {
+                                    MaterialTheme.typography.bodySmall
+                                }
                                 Text(
                                     text = inline.text,
                                     inlineContent = inline.inlineContent,
-                                    style = MaterialTheme.typography.bodySmall
+                                    style = cellStyle
                                 )
                             }
                         }
@@ -580,7 +633,8 @@ private fun parseColor(raw: String?): Color? {
 private fun resolveImageUrl(raw: String): String {
     val url = raw.trim()
     return when {
-        url.startsWith("http://") || url.startsWith("https://") || url.startsWith("data:") -> url
+        url.startsWith("http://") || url.startsWith("https://") || url.startsWith("data:") ||
+            url.startsWith("file://") || url.startsWith("content://") -> url
         url.startsWith("//") -> "https:$url"
         url.startsWith("./") -> Utils.getNGAHost() + url.removePrefix("./")
         url.startsWith("/") -> Utils.getNGAHost().removeSuffix("/") + url

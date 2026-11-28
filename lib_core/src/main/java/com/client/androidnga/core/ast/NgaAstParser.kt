@@ -125,7 +125,12 @@ object NgaAstParser {
             return
         }
         if (tag == "*") {
-            stack.last().children.add(NgaNode.Tagged("*"))
+            // NGA 的列表项既可能写成 [*]文本[/*]，也可能直接 [*]文本[*]文本。
+            // 遇到新的 * 时先收口上一项，再开一个新的项帧，避免正文挂到 list 上。
+            if (stack.last().tag == "*") {
+                closeTop(stack)
+            }
+            stack.addLast(Frame(tag = "*"))
             return
         }
         if (stack.size - 1 >= MAX_DEPTH) {
@@ -364,6 +369,8 @@ object NgaAstParser {
         if (value.any { it == '\n' || it == '[' || it == ']' }) return false
         return value.startsWith("http://") ||
             value.startsWith("https://") ||
+            value.startsWith("file://") ||
+            value.startsWith("content://") ||
             value.startsWith("//") ||
             value.startsWith("/") ||
             value.startsWith("./") ||
