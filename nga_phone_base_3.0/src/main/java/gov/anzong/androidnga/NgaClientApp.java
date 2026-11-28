@@ -28,6 +28,7 @@ import gov.anzong.androidnga.common.PreferenceKey;
 import gov.anzong.androidnga.common.util.NLog;
 import gov.anzong.androidnga.common.util.ReflectUtils;
 import gov.anzong.androidnga.db.AppDatabase;
+import gov.anzong.androidnga.db.cache.CacheDatabase;
 import gov.anzong.androidnga.router.NgaRouteTable;
 import sp.phone.common.UserManagerImpl;
 import sp.phone.common.VersionUpgradeHelper;
@@ -56,6 +57,7 @@ public class NgaClientApp extends Application {
         checkNewVersion();
         VersionUpgradeHelper.upgrade();
         AppDatabase.init(this);
+        CacheDatabase.init(this);
         initCoreModule();
         initRouter();
         checkIn();
@@ -181,7 +183,13 @@ public class NgaClientApp extends Application {
     private void initCoreModule() {
         UserManagerImpl.getInstance().initialize(this);
         UserManager.INSTANCE.getActiveUser();
-        RetrofitHelper.setCookieProvider(() -> UserManagerImpl.getInstance().getCookie());
+        // 账号已由 SP 快照在 UserManager 初始化时同步还原，启动早期就能取到 cookie，
+        // 这里不再需要任何定长等待。读库仍是后台任务，依赖登录态的请求统一在 provider 里等它完成；
+        // 这个 lambda 只在 OkHttp 的网络线程执行，不会阻塞主线程。
+        RetrofitHelper.setCookieProvider(() -> {
+            UserManager.INSTANCE.awaitReady();
+            return UserManagerImpl.getInstance().getCookie();
+        });
 //        // 注册crashHandler
 //        CrashHandler.getInstance().init(this);
         initCoreModuleAsync();
