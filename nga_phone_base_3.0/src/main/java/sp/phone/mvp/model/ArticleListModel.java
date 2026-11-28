@@ -1,7 +1,5 @@
 package sp.phone.mvp.model;
 
-import android.text.TextUtils;
-
 import com.client.androidnga.core.parse.ForumParsekUtils;
 import com.client.androidnga.core.parse.ThreadInfoAppParse;
 import com.client.androidnga.core.parse.ThreadInfoHtmlParse;
@@ -11,14 +9,12 @@ import com.trello.rxlifecycle3.android.FragmentEvent;
 import org.apache.commons.io.FileUtils;
 
 import java.io.File;
-import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 
-import gov.anzong.androidnga.base.logger.Logger;
+import com.alibaba.fastjson2.JSON;
 import gov.anzong.androidnga.base.util.ContextUtils;
-import gov.anzong.androidnga.base.util.ThreadUtils;
-import gov.anzong.androidnga.base.util.ToastUtils;
+import gov.anzong.androidnga.db.cache.ArticleBrowseStore;
 import gov.anzong.androidnga.http.OnHttpCallBack;
 import gov.anzong.androidnga.service.HtmlConfigService;
 import io.reactivex.Observable;
@@ -70,24 +66,29 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
     }
 
     public String getUrl(ArticleListParam param) {
-        int page = param.page;
-        int tid = param.tid;
-        int pid = param.pid;
-        int authorId = param.authorId;
-        String url = getAvailableDomain() + "/read.php?" + "&page=" + page + "&__output=8&noprefix&v2";
-        if (tid != 0) {
-            url = url + "&tid=" + tid;
-        }
-        if (pid != 0) {
-            url = url + "&pid=" + pid;
-        }
+        StringBuilder url = new StringBuilder(getAvailableDomain()).append("/read.php?");
+        appendTopicSelectors(url, param);
+        url.append("&page=").append(param.page)
+                .append("&__output=8&noprefix&v2");
+        return url.toString();
+    }
 
-        if (authorId != 0) {
-            url = url + "&authorid=" + authorId;
+    /**
+     * tid / pid / authorid 必须排在 page 前面。
+     *
+     * 实测：带 authorid 时，如果 page 写在 tid/authorid 前面，服务端会忽略 page，
+     * 每次都返回作者的第 1 页（page=2、page=3 拿到的楼完全一样）；把选择条件放前面才正常翻页。
+     */
+    private void appendTopicSelectors(StringBuilder url, ArticleListParam param) {
+        if (param.tid != 0) {
+            url.append("tid=").append(param.tid).append('&');
         }
-
-        return url;
-
+        if (param.pid != 0) {
+            url.append("pid=").append(param.pid).append('&');
+        }
+        if (param.authorId != 0) {
+            url.append("authorid=").append(param.authorId).append('&');
+        }
     }
 
     @Override
@@ -116,7 +117,7 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
                     if (data == null) {
                         throw new ServerException("NGA后台抽风了，请尝试右上角菜单中的使用内置浏览器打开");
                     } else {
-                        return data;
+                        return persistAndReload(param, data);
                     }
                 })
                 .observeOn(AndroidSchedulers.mainThread())
@@ -138,6 +139,7 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
 
     @Override
     public void loadPage(ArticleListParam param, Map<String, String> header, OnHttpCallBack<ThreadInfo> callBack) {
+        // 只看某人 / 只看楼主的独立页面完全走网络，不读缓存库
         loadPageInternal(param, header, callBack, ATTEMPT_JSON);
     }
 
@@ -145,17 +147,9 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
      * 网页解析的地址：与 JSON 直出同一个 read.php，只是不再要 __output=8（那是 JSON 直出的开关）。
      */
     public String getHtmlUrl(ArticleListParam param) {
-        StringBuilder url = new StringBuilder(getAvailableDomain())
-                .append("/read.php?&page=").append(param.page);
-        if (param.tid != 0) {
-            url.append("&tid=").append(param.tid);
-        }
-        if (param.pid != 0) {
-            url.append("&pid=").append(param.pid);
-        }
-        if (param.authorId != 0) {
-            url.append("&authorid=").append(param.authorId);
-        }
+        StringBuilder url = new StringBuilder(getAvailableDomain()).append("/read.php?");
+        appendTopicSelectors(url, param);
+        url.append("page=").append(param.page);
         return url.toString();
     }
 
@@ -194,7 +188,7 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
                             throw new ServerException("NGA后台抽风了，请尝试右上角菜单中的使用内置浏览器打开");
                         }
                         writeDiag(diagName(viaHtml ? "html_ok" : "ok", param.tid, attempt), url, s, null);
-                        return data;
+                        return persistAndReload(param, data);
                     }
                 })
                 .observeOn(AndroidSchedulers.mainThread())
@@ -225,6 +219,42 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
     }
 
     /**
+     * 「网络 → 库 → 界面」，都不拿网络数据顶替库里的那份：
+     *
+     * - 正常整页浏览：page 是整帖第 N 页，写进 cache_page 后从库里读回。
+     * - 只看某人 / 只看楼主：独立页面、完全走网络，不写库、不从库里读。
+     * - 按 pid 定位、搜索结果仍是片段，不入库。
+     *
+     * 写库失败、读不回来都当错误抛出去，不能让界面悄悄用另一份数据。
+     */
+    private ThreadInfo persistAndReload(ArticleListParam param, ThreadInfo data) {
+        if (data == null) {
+            return null;
+        }
+        if (param.tid == 0 || param.page <= 0 || data.pageInfo == null) {
+            return data;
+        }
+        if (param.authorId != 0 || param.pid != 0 || param.searchPost != 0) {
+            return data;
+        }
+        try {
+            if (!ArticleBrowseStore.INSTANCE.persist(param, data)) {
+                throw new IllegalStateException("页面写入本地库失败");
+            }
+            ThreadInfo reloaded = ArticleBrowseStore.INSTANCE.load(param.tid, param.page);
+            if (reloaded == null) {
+                throw new IllegalStateException("页面已入库，但读取失败");
+            }
+            return reloaded;
+        } catch (IllegalStateException e) {
+            throw e;
+        } catch (Throwable t) {
+            NLog.e(TAG, "persist page failed: " + t.getMessage());
+            throw new IllegalStateException("页面写入本地库失败");
+        }
+    }
+
+    /**
      * 按尝试序号构造请求头：网页补救请求强制新建连接并禁用缓存，避免复用那条已返回残体的连接。
      */
     private Map<String, String> buildRequestHeader(Map<String, String> baseHeader, int attempt) {
@@ -240,41 +270,71 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
         return header;
     }
 
-    @Override
-    public void cachePage(ArticleListParam param, String rawData) {
+    /**
+     * 批量缓存专用：不绑 Fragment 生命周期，解析与回调都在后台线程完成。
+     *
+     * 前台的 [loadPageInternal] 会在页面 DETACH 时中断，而整帖缓存要跨页连续跑几十分钟，
+     * 用户切走页面、锁屏都不能断，所以单独走这条链路。
+     */
+    public void fetchPageForCache(final ArticleListParam param, final OnHttpCallBack<ThreadInfo> callBack) {
+        fetchPageForCacheInternal(param, callBack, ATTEMPT_JSON);
+    }
 
-        if (TextUtils.isEmpty(param.topicInfo)) {
-            ToastUtils.error("缓存失败！");
-            return;
-        }
-        ThreadUtils.postOnSubThread(() -> {
-            try {
-                String path = ContextUtils.getContext().getFilesDir().getAbsolutePath() + "/cache/" + param.tid;
-                File describeFile = new File(path, param.tid + ".json");
-                FileUtils.write(describeFile, param.topicInfo);
-                File rawDataFile = new File(path, param.page + ".json");
-                FileUtils.write(rawDataFile, rawData);
-                ToastUtils.success("缓存成功！");
-            } catch (IOException e) {
-                ToastUtils.error("缓存失败！");
-                e.printStackTrace();
-            }
-        });
+    private void fetchPageForCacheInternal(final ArticleListParam param, final OnHttpCallBack<ThreadInfo> callBack,
+                                           final int attempt) {
+        final boolean viaHtml = attempt == ATTEMPT_HTML;
+        final String url = viaHtml ? getHtmlUrl(param) : getUrl(param);
+        final Map<String, String> requestHeader = buildRequestHeader(null, attempt);
+        RetrofitService service = viaHtml
+                ? RetrofitHelper.getInstance().getFreshConnectionService()
+                : mService;
+        service.get(url, requestHeader)
+                .subscribeOn(Schedulers.io())
+                .observeOn(Schedulers.io())
+                .map(new Function<String, ThreadInfo>() {
+                    @Override
+                    public ThreadInfo apply(@NonNull String s) throws Exception {
+                        ThreadInfo data = viaHtml
+                                ? ThreadInfoHtmlParse.parse(s, new HtmlConfigService(), param.page, param.tid)
+                                : ThreadInfoParse.parse(s, new HtmlConfigService());
+                        if (data == null) {
+                            if (viaHtml) {
+                                throw new ServerException("empty page");
+                            }
+                            String errorMsg = ForumParsekUtils.parseErrorMsg(s);
+                            throw new ServerException(errorMsg != null ? errorMsg : "parse failed");
+                        }
+                        return data;
+                    }
+                })
+                .subscribe(new io.reactivex.functions.Consumer<ThreadInfo>() {
+                    @Override
+                    public void accept(ThreadInfo data) {
+                        callBack.onSuccess(data);
+                    }
+                }, new io.reactivex.functions.Consumer<Throwable>() {
+                    @Override
+                    public void accept(Throwable t) {
+                        // JSON 直出被截断时改走网页，和前台加载同一套兜底
+                        if (!viaHtml && t instanceof ServerException) {
+                            fetchPageForCacheInternal(param, callBack, ATTEMPT_HTML);
+                        } else {
+                            callBack.onError(t.getMessage(), t);
+                        }
+                    }
+                });
     }
 
     @Override
     public void loadCachePage(ArticleListParam param, OnHttpCallBack<ThreadInfo> callBack) {
         Observable.create((ObservableOnSubscribe<ThreadInfo>) emitter -> {
-            String cachePath = ContextUtils.getContext().getFilesDir().getAbsolutePath()
-                    + "/cache/" + param.tid + "/" + param.page + ".json";
-            File cacheFile = new File(cachePath);
-            String rawData = FileUtils.readFileToString(cacheFile);
-            ThreadInfo threadData = getThreadInfo(rawData);
-            if (threadData != null) {
-                emitter.onNext(threadData);
-            } else {
-                emitter.onError(new Exception());
+            ThreadInfo data = ArticleBrowseStore.INSTANCE.load(param.tid, param.page);
+            if (data == null) {
+                emitter.onError(new Exception("page not cached"));
+                emitter.onComplete();
+                return;
             }
+            emitter.onNext(data);
             emitter.onComplete();
         }).subscribeOn(Schedulers.io()).observeOn(AndroidSchedulers.mainThread())
                 .subscribe(new BaseSubscriber<ThreadInfo>() {
@@ -330,16 +390,6 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
             }
         } catch (Throwable ignore) {
         }
-    }
-
-    private ThreadInfo getThreadInfo(String js) {
-        try {
-            return ThreadInfoParse.parse(js, new HtmlConfigService());
-        } catch (Exception e) {
-            NLog.e(TAG, "can not parse :\n" + js);
-            Logger.d(e);
-        }
-        return null;
     }
 
     public static class ServerException extends Exception {

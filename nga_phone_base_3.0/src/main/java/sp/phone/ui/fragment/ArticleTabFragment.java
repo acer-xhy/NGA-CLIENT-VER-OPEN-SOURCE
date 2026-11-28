@@ -1,9 +1,12 @@
 package sp.phone.ui.fragment;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.ProgressDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.os.Bundle;
 import android.text.TextUtils;
@@ -24,13 +27,19 @@ import androidx.viewpager.widget.ViewPager;
 
 import sp.phone.view.widget.FloatingActionsMenu;
 import com.justwen.androidnga.base.activity.ARouterConstants;
+import com.justwen.androidnga.base.router.Router;
 import com.trello.rxlifecycle3.android.FragmentEvent;
 
 import gov.anzong.androidnga.R;
 import gov.anzong.androidnga.Utils;
+import gov.anzong.androidnga.activity.AuthorOnlyActivity;
 import gov.anzong.androidnga.activity.fragment.ForumWebFragment;
 import gov.anzong.androidnga.base.util.ShareUtils;
+import gov.anzong.androidnga.base.util.ThreadUtils;
+import gov.anzong.androidnga.base.util.ToastUtils;
 import gov.anzong.androidnga.base.widget.TabLayoutEx;
+import gov.anzong.androidnga.db.cache.CacheDatabase;
+import gov.anzong.androidnga.db.cache.CacheTopicEntity;
 import sp.phone.common.PhoneConfiguration;
 import sp.phone.common.UserManagerImpl;
 import sp.phone.mvp.viewmodel.ArticleShareViewModel;
@@ -39,6 +48,7 @@ import sp.phone.param.ParamKey;
 import sp.phone.rxjava.RxBus;
 import sp.phone.rxjava.RxEvent;
 import sp.phone.task.BookmarkTask;
+import sp.phone.task.TopicCacheTask;
 import sp.phone.theme.ThemeManager;
 import sp.phone.ui.adapter.ArticlePagerAdapter;
 import sp.phone.ui.fragment.dialog.GotoDialogFragment;
@@ -70,6 +80,14 @@ public class ArticleTabFragment extends BaseRxFragment {
 
     private ScrollAwareFamBehavior mBehavior;
 
+    /** 整帖缓存的进度对话框，任务本身不依赖它，界面销毁时只摘回调 */
+    private ProgressDialog mCacheDialog;
+
+    private TopicCacheTask mCacheTask;
+
+    /** 从库里读到的待恢复页码，页数算出来后再真正切页 */
+    private int mPendingRestorePage;
+
     @Override
     public void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -81,13 +99,25 @@ public class ArticleTabFragment extends BaseRxFragment {
         ArticleShareViewModel viewModel = getActivityViewModel();
         viewModel.getReplyCount().observe(this, replyCount -> {
             mReplyCount = replyCount;
-            int count = (int) Math.ceil(mReplyCount / 20.0f);
-            if (count != mPagerAdapter.getCount()) {
-                mPagerAdapter.setCount(count);
+            // 作者视图的 totalRows 是该作者的发言数，普通视图是整帖回复数；
+            // 两种都按「每页 20 条」算页数，界面不需要区分
+            applyPageCount((int) Math.ceil(mReplyCount / 20.0f));
+        });
+    }
+
+    /** ViewPager 页数与 Tab 同步；页数变化（只看楼主逐页增长）时 Tab 也要跟着长 */
+    private void applyPageCount(int count) {
+        if (count <= 0) {
+            return;
+        }
+        if (mPagerAdapter != null && count != mPagerAdapter.getCount()) {
+            mPagerAdapter.setCount(count);
+            if (mTabLayout != null) {
                 mTabLayout.setTabOnScreenLimit(count <= 5 ? count : 0);
                 mTabLayout.notifyDataSetChanged();
             }
-        });
+        }
+        applyPendingRestore();
     }
 
     @Nullable
@@ -107,10 +137,12 @@ public class ArticleTabFragment extends BaseRxFragment {
         mTabLayout = view.findViewById(R.id.tabs);
         mFam = view.findViewById(R.id.fab_menu);
         view.findViewById(R.id.fab_post).setOnClickListener(v -> reply());
+        if (isAuthorOnlyPage()) {
+            // 独立作者页是只读视图，回复仍可回到原帖，不在这个页面提供发帖入口
+            view.findViewById(R.id.fab_post).setVisibility(View.GONE);
+        }
         view.findViewById(R.id.fab_refresh).setOnClickListener(v -> refresh());
         updateFloatingMenu();
-        mPagerAdapter = new ArticlePagerAdapter(getChildFragmentManager(), mRequestParam);
-        mViewPager.setAdapter(mPagerAdapter);
         mViewPager.addOnPageChangeListener(new ViewPager.SimpleOnPageChangeListener() {
             @Override
             public void onPageSelected(int position) {
@@ -120,13 +152,91 @@ public class ArticleTabFragment extends BaseRxFragment {
         });
 
         mTabLayout.setTabOnScreenLimit(1);
-        mTabLayout.setUpWithViewPager(mViewPager);
 
         mFam.getAddFloatingActionButton().setOnLongClickListener(v -> {
             mBehavior.animateOut(mFam);
             return true;
         });
         super.onViewCreated(view, savedInstanceState);
+
+        bindPager(initialPageCount());
+        loadReadProgress();
+    }
+
+    private boolean isAuthorMode() {
+        return mRequestParam != null && mRequestParam.authorId != 0;
+    }
+
+    /** 是否是「只看某人」独立页面（从帖子页另开出来的只读作者视图） */
+    private boolean isAuthorOnlyPage() {
+        return isAuthorMode() && getActivity() instanceof AuthorOnlyActivity;
+    }
+
+    private int initialPageCount() {
+        // 作者视图第一页的 totalRows 要等网络返回才知道，先按 1 页建 Pager，回来后再长
+        if (isAuthorMode()) {
+            return 1;
+        }
+        return mReplyCount > 0 ? (int) Math.ceil(mReplyCount / 20.0f) : 1;
+    }
+
+    /** 建 Pager 并和 Tab 绑起来；只看某人是等缓存任务结束后才调用 */
+    private void bindPager(int count) {
+        int safe = Math.max(count, 1);
+        mPagerAdapter = new ArticlePagerAdapter(getChildFragmentManager(), mRequestParam);
+        mPagerAdapter.setCount(safe);
+        mViewPager.setAdapter(mPagerAdapter);
+        mTabLayout.setTabOnScreenLimit(safe <= 5 ? safe : 0);
+        mTabLayout.setUpWithViewPager(mViewPager);
+        mTabLayout.notifyDataSetChanged();
+    }
+
+    /**
+     * 打开帖子时读库里的阅读进度：页码交给 ViewPager 切页，页内位置交给对应页自行定位。
+     * 读库放在后台线程，主线程只负责切页。
+     */
+    private void loadReadProgress() {
+        if (mRequestParam == null || mRequestParam.tid == 0) {
+            return;
+        }
+        // 只看某人/只看楼主的页和正常页不是同一套页码，不套用普通进度
+        if (mRequestParam.authorId != 0) {
+            return;
+        }
+        final int tid = mRequestParam.tid;
+        ThreadUtils.postOnSubThread(() -> {
+            CacheTopicEntity topic = CacheDatabase.getInstance().cacheDao().loadTopic(tid);
+            if (topic == null || topic.getReadPage() <= 0) {
+                return;
+            }
+            final int page = topic.getReadPage();
+            final int index = topic.getReadIndex();
+            Activity activity = getActivity();
+            if (activity == null) {
+                return;
+            }
+            activity.runOnUiThread(() -> {
+                if (!isAdded() || mViewPager == null) {
+                    return;
+                }
+                mPendingRestorePage = page;
+                getActivityViewModel().setRestoreProgress(page, index);
+                applyPendingRestore();
+            });
+        });
+    }
+
+    /** 页数还没算出来时先不切，等回复数回调把 ViewPager 的页数补上 */
+    private void applyPendingRestore() {
+        if (mPendingRestorePage <= 0 || mViewPager == null || mPagerAdapter == null) {
+            return;
+        }
+        if (mPagerAdapter.getCount() < mPendingRestorePage) {
+            return;
+        }
+        int target = mPendingRestorePage - 1;
+        mPendingRestorePage = 0;
+        mViewPager.setCurrentItem(target, false);
     }
 
     private void updateFloatingMenu() {
@@ -148,6 +258,22 @@ public class ArticleTabFragment extends BaseRxFragment {
         super.onResume();
     }
 
+    @Override
+    public void onDestroyView() {
+        // 只摘回调，不停任务：缓存要继续跑到结束，下次进页面读库即可看到结果
+        if (mCacheDialog != null) {
+            if (mCacheDialog.isShowing()) {
+                mCacheDialog.dismiss();
+            }
+            mCacheDialog = null;
+        }
+        if (mCacheTask != null) {
+            mCacheTask.setListener(null);
+            mCacheTask = null;
+        }
+        super.onDestroyView();
+    }
+
     public void reply() {
         Intent intent = new Intent();
         String tid = String.valueOf(mRequestParam.tid);
@@ -164,9 +290,9 @@ public class ArticleTabFragment extends BaseRxFragment {
     }
 
     public void refresh() {
+        mFam.collapse();
         getActivityViewModel().setRefreshPage(mViewPager.getCurrentItem() + 1);
         mRequestParam.page = mViewPager.getCurrentItem() + 1;
-        mFam.collapse();
     }
 
     @Override
@@ -185,8 +311,9 @@ public class ArticleTabFragment extends BaseRxFragment {
         } else if (itemId == R.id.menu_daymode) {
             ThemeManager.getInstance().setNightMode(false);
         } else if (itemId == R.id.menu_download) {
-            mRequestParam.page = mViewPager.getCurrentItem() + 1;
-            getActivityViewModel().setCachePage(mRequestParam.page);
+            startCacheTopic();
+        } else if (itemId == R.id.menu_only_author) {
+            toggleOnlyAuthor();
         } else if (itemId == R.id.menu_open_by_browser) {
             ARouterUtils.build(ARouterConstants.ACTIVITY_FRAGMENT_TEMPLATE)
                     .withString("url", getCurrentUrl())
@@ -197,6 +324,102 @@ public class ArticleTabFragment extends BaseRxFragment {
             return super.onOptionsItemSelected(item);
         }
         return true;
+    }
+
+    /**
+     * 只看楼主：另开一个独立页面，完全走网络数据，不替换当前帖子页的数据源。
+     */
+    private void toggleOnlyAuthor() {
+        if (mRequestParam == null || mRequestParam.loadCache || isAuthorMode()) {
+            return;
+        }
+        int authorId = getActivityViewModel().getThreadAuthorId();
+        if (authorId == 0) {
+            ToastUtils.info("楼主的楼层还没加载出来，稍后再试");
+            return;
+        }
+        Router.build(gov.anzong.androidnga.arouter.ARouterConstants.ACTIVITY_AUTHOR_ONLY)
+                .withInt(ParamKey.KEY_TID, mRequestParam.tid)
+                .withInt(ParamKey.KEY_AUTHOR_ID, authorId)
+                .withString(ParamKey.KEY_TITLE, "只看楼主")
+                .navigation(getContext());
+    }
+
+    /**
+     * 缓存整帖：菜单入口。
+     * 任务跑在独立线程，页面切走、锁屏都不会中断；只有点对话框的「取消」才会停。
+     */
+    private void startCacheTopic() {
+        if (TopicCacheTask.isRunning()) {
+            ToastUtils.info("正在缓存本帖，请稍候");
+            return;
+        }
+        if (getContext() == null || mRequestParam == null || mRequestParam.tid == 0) {
+            return;
+        }
+        final ProgressDialog dialog = new ProgressDialog(getContext());
+        dialog.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
+        dialog.setMax(1);
+        dialog.setProgress(0);
+        dialog.setMessage("正在读取缓存状态...");
+        dialog.setCancelable(false);
+        dialog.setButton(DialogInterface.BUTTON_NEGATIVE, "取消", (d, which) -> {
+            if (mCacheTask != null) {
+                mCacheTask.cancel();
+            }
+        });
+        dialog.show();
+        mCacheDialog = dialog;
+
+        mCacheTask = TopicCacheTask.start(mRequestParam.tid, new TopicCacheTask.Listener() {
+            @Override
+            public void onPrepared(int cachedPages, int totalPages) {
+                updateCacheDialog(cachedPages, totalPages);
+            }
+
+            @Override
+            public void onProgress(int page, int cachedPages, int totalPages) {
+                updateCacheDialog(cachedPages, totalPages);
+            }
+
+            @Override
+            public void onNeedConfirm(int totalPages, TopicCacheTask.ConfirmCallback callback) {
+                // 回调已在主线程
+                if (getContext() == null) {
+                    callback.confirm(false);
+                    return;
+                }
+                new AlertDialog.Builder(getContext())
+                        .setTitle("本帖页数较多")
+                        .setMessage("预计 " + totalPages + " 页，需要逐页请求，耗时较长。继续缓存吗？")
+                        .setPositiveButton("继续", (d, w) -> callback.confirm(true))
+                        .setNegativeButton("取消", (d, w) -> callback.confirm(false))
+                        .setCancelable(false)
+                        .show();
+            }
+
+            @Override
+            public void onFinished(boolean cancelled, int cachedPages, String message) {
+                if (mCacheDialog != null) {
+                    if (mCacheDialog.isShowing()) {
+                        mCacheDialog.dismiss();
+                    }
+                    mCacheDialog = null;
+                }
+                mCacheTask = null;
+                ToastUtils.success(message);
+            }
+        });
+    }
+
+    private void updateCacheDialog(int cachedPages, int totalPages) {
+        if (mCacheDialog == null || !mCacheDialog.isShowing()) {
+            return;
+        }
+        int max = Math.max(totalPages, 1);
+        mCacheDialog.setMax(max);
+        mCacheDialog.setProgress(Math.min(cachedPages, max));
+        mCacheDialog.setMessage("已缓存 " + cachedPages + " / " + totalPages + " 页");
     }
 
     private ArticleShareViewModel getActivityViewModel() {
@@ -210,6 +433,9 @@ public class ArticleTabFragment extends BaseRxFragment {
             builder.append("pid=").append(mRequestParam.pid);
         } else {
             builder.append("tid=").append(mRequestParam.tid);
+        }
+        if (mRequestParam.authorId != 0) {
+            builder.append("&authorid=").append(mRequestParam.authorId);
         }
         return builder.toString();
     }
@@ -235,6 +461,9 @@ public class ArticleTabFragment extends BaseRxFragment {
         } else {
             builder.append("tid=").append(mRequestParam.tid).append(" (分享自NGA安卓客户端开源版)");
         }
+        if (mRequestParam.authorId != 0) {
+            builder.append("&authorid=").append(mRequestParam.authorId);
+        }
         ShareUtils.INSTANCE.shareText(getContext(), title, builder.toString());
     }
 
@@ -246,7 +475,17 @@ public class ArticleTabFragment extends BaseRxFragment {
 
     @Override
     public void onPrepareOptionsMenu(Menu menu) {
-        menu.findItem(R.id.menu_goto_floor).setVisible(mReplyCount != 0);
+        boolean filtered = mRequestParam != null && mRequestParam.authorId != 0;
+        boolean authorOnlyPage = isAuthorOnlyPage();
+        MenuItem onlyAuthor = menu.findItem(R.id.menu_only_author);
+        if (onlyAuthor != null) {
+            // 作者页是独立页面，不提供「只看楼主 / 显示全部楼层」切换；缓存只读页也不给
+            boolean cacheMode = mRequestParam != null && mRequestParam.loadCache;
+            onlyAuthor.setVisible(!cacheMode && !authorOnlyPage);
+            onlyAuthor.setTitle("只看楼主");
+        }
+        // 跳楼按「楼层号 / 20」算页，作者视图的楼层号是页内连续编号，跳过去会错页
+        menu.findItem(R.id.menu_goto_floor).setVisible(mReplyCount != 0 && !filtered);
 
         if (ThemeManager.getInstance().isNightModeFollowSystem()) {
             menu.findItem(R.id.menu_nightmode).setVisible(false);
@@ -259,7 +498,7 @@ public class ArticleTabFragment extends BaseRxFragment {
             menu.findItem(R.id.menu_daymode).setVisible(false);
         }
 
-        if (mRequestParam.pid != 0 || mRequestParam.topicInfo == null) {
+        if (mRequestParam.pid != 0 || mRequestParam.topicInfo == null || filtered) {
             menu.findItem(R.id.menu_download).setVisible(false);
         }
         super.onPrepareOptionsMenu(menu);

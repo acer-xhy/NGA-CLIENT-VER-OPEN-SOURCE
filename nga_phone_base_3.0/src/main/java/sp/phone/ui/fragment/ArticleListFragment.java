@@ -12,7 +12,10 @@ import android.widget.TextView;
 
 import androidx.recyclerview.widget.DividerItemDecoration;
 import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
+
+import java.util.List;
 
 import com.justwen.androidnga.base.router.Router;
 
@@ -38,8 +41,11 @@ import sp.phone.ui.fragment.dialog.BaseDialogFragment;
 import sp.phone.ui.fragment.dialog.PostCommentDialogFragment;
 import sp.phone.util.ActivityUtils;
 import sp.phone.util.FunctionUtils;
+import gov.anzong.androidnga.base.util.ThreadUtils;
 import gov.anzong.androidnga.common.util.NLog;
+import gov.anzong.androidnga.db.cache.CacheDatabase;
 import sp.phone.util.StringUtils;
+import sp.phone.view.FloorScrollBar;
 import sp.phone.view.RecyclerViewEx;
 
 /*
@@ -59,6 +65,57 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
 
     protected ArticleListParam mRequestParam;
 
+    /** 当前页的数据，阅读进度与滚动条都要按楼层号定位 */
+    private ThreadInfo mThreadInfo;
+
+    private FloorScrollBar mScrollBar;
+
+    /** 只有 ViewPager 当前显示的那一页才记录进度，避免后台页互相覆盖 */
+    private boolean mActive;
+
+    /** 刚恢复到上次位置、用户还没滚动过：此时不保存，免得覆盖掉原位置 */
+    private boolean mRestoredUntouched;
+
+    /** 拖动滚动条期间不保存，松手后再记一次 */
+    private boolean mDragging;
+
+    private final Runnable mSaveProgressRunnable = this::saveReadProgress;
+
+    /** 楼层滚动条的数据源：把列表位置换成楼层号，气泡里显示「12/33」 */
+    private final FloorScrollBar.Source mScrollSource = new FloorScrollBar.Source() {
+        @Override
+        public int floorAt(int position) {
+            if (mThreadInfo == null) {
+                return -1;
+            }
+            List<ThreadPostInfo> posts = mThreadInfo.postInfoList;
+            if (position < 0 || position >= posts.size()) {
+                return -1;
+            }
+            ThreadPostInfo row = posts.get(position);
+            return row == null ? -1 : row.lou;
+        }
+
+        @Override
+        public int lastFloor() {
+            return mThreadInfo == null ? -1 : mThreadInfo.totalRows - 1;
+        }
+
+        @Override
+        public void onDragStart() {
+            mDragging = true;
+            if (mListView != null) {
+                mListView.removeCallbacks(mSaveProgressRunnable);
+            }
+        }
+
+        @Override
+        public void onDragEnd() {
+            mDragging = false;
+            saveReadProgress();
+        }
+    };
+
     private OnTopicMenuItemClickListener mMenuItemClickListener = new OnTopicMenuItemClickListener() {
 
         private ThreadPostInfo mThreadRowInfo;
@@ -72,6 +129,11 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
         public boolean onMenuItemClick(MenuItem item) {
             if (mPresenter == null) {
                 return false;
+            }
+
+            if (isCacheMode() && isWriteAction(item.getItemId())) {
+                ActivityUtils.showToast(ArticleListAdapter.CACHE_MODE_TIP);
+                return true;
             }
 
             ThreadPostInfo row = mThreadRowInfo;
@@ -112,11 +174,15 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
             } else if (itemId == R.id.menu_ban_this_one) {
                 mPresenter.banThisSB(row);
             } else if (itemId == R.id.menu_show_this_person_only) {
-                Router.build(ARouterConstants.ACTIVITY_TOPIC_CONTENT)
-                        .withString("tab", "1")
+                if (row.authorId <= 0) {
+                    // 匿名楼的 authorId 是 -1，按它过滤会把所有匿名用户混在一起
+                    ActivityUtils.showToast("匿名楼层不支持只看此人");
+                    return false;
+                }
+                Router.build(gov.anzong.androidnga.arouter.ARouterConstants.ACTIVITY_AUTHOR_ONLY)
                         .withInt(ParamKey.KEY_TID, tid)
                         .withInt(ParamKey.KEY_AUTHOR_ID, row.authorId)
-                        .withInt("fromreplyactivity", 1)
+                        .withString(ParamKey.KEY_TITLE, "只看 " + row.author)
                         .navigation();
             } else if (itemId == R.id.menu_support) {
                 mPresenter.postSupportTask(tid, row.pid);
@@ -183,6 +249,10 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
     private View.OnClickListener mSupportListener = new View.OnClickListener() {
         @Override
         public void onClick(View view) {
+            if (isCacheMode()) {
+                ActivityUtils.showToast(ArticleListAdapter.CACHE_MODE_TIP);
+                return;
+            }
             ThreadPostInfo row = (ThreadPostInfo) view.getTag();
             mPresenter.postSupportTask(row.tid, row.pid);
         }
@@ -191,6 +261,10 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
     private View.OnClickListener mOpposeListener = new View.OnClickListener() {
         @Override
         public void onClick(View view) {
+            if (isCacheMode()) {
+                ActivityUtils.showToast(ArticleListAdapter.CACHE_MODE_TIP);
+                return;
+            }
             ThreadPostInfo row = (ThreadPostInfo) view.getTag();
             mPresenter.postOpposeTask(row.tid, row.pid);
         }
@@ -211,12 +285,6 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
         viewModel.getRefreshPage().observe(this, page -> {
             if (page == mRequestParam.page) {
                 loadPage();
-            }
-        });
-
-        viewModel.getCachePage().observe(this, page -> {
-            if (page == mRequestParam.page) {
-                mPresenter.cachePage();
             }
         });
     }
@@ -248,6 +316,7 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
         mSwipeRefreshLayout = view.findViewById(R.id.swipe_refresh);
         ((BaseActivity) getActivity()).setupToolbar();
         mArticleAdapter = new ArticleListAdapter(getContext(),getActivity().getSupportFragmentManager());
+        mArticleAdapter.setReadOnly(isCacheMode());
         mArticleAdapter.setSupportListener(mSupportListener);
         mArticleAdapter.setOpposeListener(mOpposeListener);
         mArticleAdapter.setMenuTogglerListener(mMenuTogglerListener);
@@ -268,6 +337,30 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
                 loadPage();
             }
         });
+
+        mListView.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrolled(RecyclerView recyclerView, int dx, int dy) {
+                if (dy != 0) {
+                    // 用户真的滚动了，之后才允许覆盖阅读进度
+                    mRestoredUntouched = false;
+                }
+            }
+
+            @Override
+            public void onScrollStateChanged(RecyclerView recyclerView, int newState) {
+                mListView.removeCallbacks(mSaveProgressRunnable);
+                if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                    // 停手 300ms 再写，避免滚动过程中每帧一次库操作
+                    mListView.postDelayed(mSaveProgressRunnable, 300);
+                }
+            }
+        });
+        // 只看某人/只看楼主时页内只有该作者的楼，楼层号不连续，按整帖比例拖会跳错，先不挂
+        if (!isAuthorFiltered()) {
+            ViewGroup listParent = (ViewGroup) mListView.getParent();
+            mScrollBar = FloorScrollBar.attach(listParent, mListView, mScrollSource);
+        }
         super.onViewCreated(view, savedInstanceState);
     }
 
@@ -275,19 +368,159 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
         mPresenter.loadPage(mRequestParam);
     }
 
+    /** 当前是不是从「我的缓存」进来的只读浏览 */
+    private boolean isCacheMode() {
+        return mRequestParam != null && mRequestParam.loadCache;
+    }
+
+    /** 只看某人 / 只看楼主：请求按 authorid 过滤，本地页数不能按整帖 totalRows 算 */
+    private boolean isAuthorFiltered() {
+        return mRequestParam != null && mRequestParam.authorId != 0;
+    }
+
+    /** 会改到原帖数据的操作：缓存模式下统一拦下，只读的菜单项（签名、只看此人）照常可用 */
+    private boolean isWriteAction(int itemId) {
+        return itemId == R.id.menu_edit
+                || itemId == R.id.menu_post_comment
+                || itemId == R.id.menu_report
+                || itemId == R.id.menu_vote
+                || itemId == R.id.menu_favorite
+                || itemId == R.id.menu_ban_this_one
+                || itemId == R.id.menu_support
+                || itemId == R.id.menu_oppose;
+    }
+
     @Override
     public void setData(ThreadInfo data) {
         ArticleShareViewModel viewModel = getActivityViewModelProvider().get(ArticleShareViewModel.class);
-        if (getActivity() != null && data != null) {
-            viewModel.setReplyCount(data.totalRows);
+        if (data != null) {
+            if (data.pageInfo != null) {
+                // JSON 解析写的是 pageInfo.authorid 字段，网页解析写的是 authorId 属性，两个都看
+                int threadAuthorId = data.pageInfo.authorid;
+                if (threadAuthorId == 0) {
+                    threadAuthorId = data.pageInfo.getAuthorId();
+                }
+                if (threadAuthorId != 0) {
+                    viewModel.setThreadAuthorId(threadAuthorId);
+                } else if (!data.postInfoList.isEmpty()
+                        && data.postInfoList.get(0) != null && data.postInfoList.get(0).lou == 0) {
+                    // 页级信息没带作者 id 时，用主楼作者兜底
+                    viewModel.setThreadAuthorId(data.postInfoList.get(0).authorId);
+                }
+            }
+            if (isAuthorFiltered()) {
+                // 作者视图的服务端 lou 是「作者发言序号」，每页都从 0 重新开始；
+                // 这里按全局顺序重排成 (page-1)*20+i，和 NGA 网页作者页的连续楼层号一致
+                int base = (mRequestParam.page - 1) * 20;
+                for (int i = 0; i < data.postInfoList.size(); i++) {
+                    data.postInfoList.get(i).lou = base + i;
+                }
+            }
+            if (getActivity() != null) {
+                // 作者视图是作者发言数，普通视图是整帖回复数，都用于按 20 条/页算总页数
+                viewModel.setReplyCount(data.totalRows);
+            }
         }
         if (data != null && data.pageInfo != null && getActivity() != null && mRequestParam.title == null) {
             getActivity().setTitle(data.pageInfo.getSubject());
         }
 
+        mThreadInfo = data;
         mArticleAdapter.setData(data);
         mArticleAdapter.notifyDataSetChanged();
+        restoreProgressIfNeeded();
+    }
 
+    @Override
+    public void onResume() {
+        mActive = true;
+        super.onResume();
+    }
+
+    @Override
+    public void onPause() {
+        saveReadProgress();
+        mActive = false;
+        super.onPause();
+    }
+
+    @Override
+    public void onDestroyView() {
+        mScrollBar = null;
+        mThreadInfo = null;
+        super.onDestroyView();
+    }
+
+    /** 打开帖子时回到上次停留的楼层；只由页码匹配的那一页消费一次 */
+    private void restoreProgressIfNeeded() {
+        if (mRequestParam == null || mThreadInfo == null || mThreadInfo.postInfoList.isEmpty()) {
+            return;
+        }
+        // 只看某人/只看楼主的页和正常页不是同一套页码，恢复过去会落到错误位置
+        if (isAuthorFiltered()) {
+            return;
+        }
+        ArticleShareViewModel viewModel = getActivityViewModelProvider().get(ArticleShareViewModel.class);
+        int index = viewModel.consumeRestoreIndex(mRequestParam.page);
+        if (index < 0) {
+            return;
+        }
+        final int target = Math.min(index, mThreadInfo.postInfoList.size() - 1);
+        mRestoredUntouched = true;
+        mListView.post(() -> {
+            if (mListView == null) {
+                return;
+            }
+            LinearLayoutManager lm = (LinearLayoutManager) mListView.getLayoutManager();
+            if (lm != null) {
+                lm.scrollToPositionWithOffset(target, 0);
+            }
+        });
+    }
+
+    /**
+     * 记录阅读进度：页码 + 页内第一个可见条目 + 最后看到的楼层 + 当时总楼数。
+     * 只记录纯浏览（tid 打开、非 pid/author/searchPost 定位），避免把别人的帖子写乱。
+     */
+    private void saveReadProgress() {
+        if (!mActive || mDragging || mRestoredUntouched) {
+            return;
+        }
+        if (mRequestParam == null || mRequestParam.tid == 0 || mRequestParam.pid != 0
+                || mRequestParam.authorId != 0 || mRequestParam.searchPost != 0) {
+            return;
+        }
+        if (mThreadInfo == null || mThreadInfo.postInfoList.isEmpty() || mListView == null) {
+            return;
+        }
+        LinearLayoutManager lm = (LinearLayoutManager) mListView.getLayoutManager();
+        if (lm == null) {
+            return;
+        }
+        int size = mThreadInfo.postInfoList.size();
+        int first = lm.findFirstVisibleItemPosition();
+        if (first < 0 || first >= size) {
+            return;
+        }
+        int last = lm.findLastVisibleItemPosition();
+        if (last < first || last >= size) {
+            last = first;
+        }
+        ThreadPostInfo row = mThreadInfo.postInfoList.get(last);
+        if (row == null) {
+            return;
+        }
+        String subject = mRequestParam.title;
+        if (subject == null && mThreadInfo.pageInfo != null) {
+            subject = mThreadInfo.pageInfo.getSubject();
+        }
+        final int tid = mRequestParam.tid;
+        final int page = mRequestParam.page;
+        final int floor = row.lou;
+        final int rows = mThreadInfo.totalRows;
+        final String readSubject = subject;
+        ThreadUtils.postOnSubThread(() -> CacheDatabase.getInstance().cacheDao()
+                .saveReadProgress(tid, page, first, floor, rows, readSubject, System.currentTimeMillis()));
     }
 
     @Override

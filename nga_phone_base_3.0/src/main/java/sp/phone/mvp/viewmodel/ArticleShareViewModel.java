@@ -1,6 +1,5 @@
 package sp.phone.mvp.viewmodel;
 
-import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.ViewModel;
 
@@ -13,7 +12,14 @@ public class ArticleShareViewModel extends ViewModel {
 
     private MutableLiveData<Integer> mRefreshPage = new MutableLiveData<>();
 
-    private MutableLiveData<Integer> mCachePage = new MutableLiveData<>();
+    /** 打开帖子时要恢复的页码（1 起，0 表示没有进度） */
+    private int mRestorePage = 0;
+
+    /** 恢复时页内要定位的条目下标 */
+    private int mRestoreIndex = 0;
+
+    /** 楼主 id：从主楼数据里取，供「只看楼主」入口使用 */
+    private int mThreadAuthorId;
 
     public MutableLiveData<Integer> getReplyCount() {
         return mReplyCount;
@@ -31,12 +37,30 @@ public class ArticleShareViewModel extends ViewModel {
         mRefreshPage.setValue(refreshPage);
     }
 
-    public MutableLiveData<Integer> getCachePage() {
-        return mCachePage;
+    public int getRestorePage() {
+        return mRestorePage;
     }
 
-    public void setCachePage(int cachePage) {
-        mCachePage.setValue(cachePage);
+    public int getThreadAuthorId() {
+        return mThreadAuthorId;
+    }
+
+    public void setThreadAuthorId(int threadAuthorId) {
+        mThreadAuthorId = threadAuthorId;
+    }
+
+    public void setRestoreProgress(int page, int index) {
+        mRestorePage = page;
+        mRestoreIndex = index;
+    }
+
+    /** 只有页码匹配的那一页消费一次，避免其他页重复定位、旋转后反复跳 */
+    public int consumeRestoreIndex(int page) {
+        if (mRestorePage != page) {
+            return -1;
+        }
+        mRestorePage = 0;
+        return mRestoreIndex;
     }
 
 }
