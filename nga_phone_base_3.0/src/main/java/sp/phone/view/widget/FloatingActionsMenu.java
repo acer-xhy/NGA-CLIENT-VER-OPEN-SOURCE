@@ -82,7 +82,7 @@ public class FloatingActionsMenu extends FrameLayout {
         mAddButton = new FloatingActionButton(context);
         mAddButton.setSize(FloatingActionButton.SIZE_NORMAL);
         mAddButton.setImageResource(R.drawable.btn_ic_add);
-        mAddButton.setContentDescription(getResources().getString(R.string.reply_thread));
+        mAddButton.setContentDescription(getResources().getString(R.string.fab_more_actions));
         mAddButton.setOnClickListener(v -> toggle());
         super.addView(mAddButton);
     }
