@@ -115,12 +115,14 @@ public class TopicHistoryManager {
     private void commit() {
         String topicStr = JSON.toJSONString(mTopicList);
         // 用加载时的 uid，避免读完之后切号把旧账号的列表写进新账号
-        PreferenceManager.getDefaultSharedPreferences(mContext)
+        boolean saved = PreferenceManager.getDefaultSharedPreferences(mContext)
                 .edit()
                 .putString(AccountDataScope.INSTANCE.scopedKeyFor(PreferenceKey.KEY_TOPIC_HISTORY, mLoadedUid), topicStr)
-                .apply();
-        // 更新后只认本地落盘结果，避免调用方继续使用刚改过的旧内存列表。
-        mTopicList = load(mLoadedUid);
+                .commit();
+        if (!saved) {
+            // 只有写入失败才回读旧本地数据，成功则直接信任当前列表对象。
+            mTopicList = load(mLoadedUid);
+        }
     }
 
 }

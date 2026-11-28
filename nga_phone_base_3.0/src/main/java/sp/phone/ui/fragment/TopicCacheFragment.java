@@ -22,6 +22,7 @@ public class TopicCacheFragment extends TopicSearchFragment implements View.OnLo
     @Override
     public void onViewCreated(View view, Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
+        setEmptyText(R.string.empty_cache_topic);
         ToastUtils.success("长按可删除缓存的帖子");
         mAdapter.setOnLongClickListener(this);
         mPresenter.getRemovedTopic().observe(getViewLifecycleOwner(), this::removeTopic);
@@ -30,6 +31,8 @@ public class TopicCacheFragment extends TopicSearchFragment implements View.OnLo
     @Override
     public void setData(TopicListInfo result) {
         super.setData(result);
+        // 读取成功但列表为空是正常空态；只有读取异常才沿用“加载失败”。
+        setEmptyText(R.string.empty_cache_topic);
         mAdapter.setNextPageEnabled(false);
         mSwipeRefreshLayout.setEnabled(false);
     }

@@ -44,7 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
@@ -52,9 +52,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
-import coil.compose.rememberAsyncImagePainter
+import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.justwen.androidnga.ui.compose.BaseComposeFragment
 import com.justwen.androidnga.ui.compose.theme.AppTheme
+import com.justwen.androidnga.ui.compose.widget.GlideAsyncImage
 import com.justwen.androidnga.ui.compose.widget.OptionMenuData
 import com.justwen.androidnga.ui.compose.widget.ScaffoldApp
 import com.justwen.androidnga.ui.compose.widget.TopAppBarData
@@ -138,27 +139,28 @@ class NavigationDrawerFragment : BaseComposeFragment() {
             },
         ) {
 
-            val avatarPainter: Painter
-            val avatarColorFilter: ColorFilter?
-            if (user?.avatarUrl?.isNotEmpty() == true) {
-                avatarPainter = rememberAsyncImagePainter(
-                    model = user.avatarUrl,
-                    placeholder = painterResource(id = R.drawable.drawerdefaulticon),
-                    error = painterResource(id = R.drawable.drawerdefaulticon),
+            val avatarModifier = Modifier
+                .size(width = 55.dp, height = 55.dp)
+                .clip(shape = RoundedCornerShape(27.5.dp))
+            val avatarUrl = user?.avatarUrl
+            if (!avatarUrl.isNullOrEmpty()) {
+                GlideAsyncImage(
+                    model = avatarUrl,
+                    contentDescription = "",
+                    modifier = avatarModifier,
+                    placeholderRes = R.drawable.drawerdefaulticon,
+                    errorRes = R.drawable.drawerdefaulticon,
+                    contentScale = ContentScale.Crop,
+                    diskCacheStrategy = DiskCacheStrategy.RESOURCE,
                 )
-                avatarColorFilter = null
             } else {
-                avatarPainter = painterResource(id = R.drawable.drawerdefaulticon)
-                avatarColorFilter = ColorFilter.tint(Color.White)
+                Image(
+                    modifier = avatarModifier,
+                    painter = painterResource(id = R.drawable.drawerdefaulticon),
+                    colorFilter = ColorFilter.tint(Color.White),
+                    contentDescription = ""
+                )
             }
-            Image(
-                modifier = Modifier
-                    .size(width = 55.dp, height = 55.dp)
-                    .clip(shape = RoundedCornerShape(27.5.dp)),
-                painter = avatarPainter,
-                colorFilter = avatarColorFilter,
-                contentDescription = ""
-            )
 
             val msg: String
             val subMsg: String
@@ -347,6 +349,10 @@ class NavigationDrawerFragment : BaseComposeFragment() {
                             label = "浏览历史",
                             iconId = R.drawable.ic_action_history,
                             onClick = { ActivityUtils.startHistoryTopicActivity(requireContext()) })
+                        NavigationItem(
+                            label = "缓存管理",
+                            iconId = R.drawable.ic_action_storage,
+                            onClick = { viewModel.startCacheManagement(requireActivity()) })
                         NavigationItem(
                             label = "关于",
                             iconId = R.drawable.ic_action_about,

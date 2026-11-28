@@ -4,6 +4,12 @@ name: Build Artifacts
 on:
   push:
     branches: [ master ]
+    # 纯文档/许可证改动不必跑完整 APK 构建；代码或 workflow 改动仍会触发
+    paths-ignore:
+      - '**/*.md'
+      - 'LICENSE'
+      - 'NOTICE'
+      - '.gitignore'
   workflow_dispatch:
 
 permissions:

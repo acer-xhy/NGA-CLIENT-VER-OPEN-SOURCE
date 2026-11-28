@@ -154,8 +154,8 @@ public class TopicCacheTask {
                 totalRows = first.totalRows;
                 totalPages = totalRows > 0 ? ceilPages(totalRows, pageSize) : 1;
                 saveFull(dao, 1, first);
-                cachedPages = dao.loadPages(mUid, mTid).size();
                 anchor = 1;
+                cachedPages = 1;
             } else if (totalPages <= maxCached) {
                 // 已缓存的最大页就是当时的末页：请求一次探测有没有新楼层或新页，只追加不覆盖
                 ThreadInfo last = requestWithRetry(model, maxCached);
@@ -202,8 +202,8 @@ public class TopicCacheTask {
                     break;
                 }
                 saveFull(dao, page, data);
-                // 写完立刻从库里数实际页数，进度条不拿内存计数器当数据源。
-                cachedPages = dao.loadPages(mUid, mTid).size();
+                // 事务正常返回即代表本页已落库，直接用这份刚写入的对象计数，不再回查。
+                cachedPages++;
                 if (data.totalRows > 0) {
                     int newTotal = ceilPages(data.totalRows, pageSize);
                     if (newTotal > totalPages) {

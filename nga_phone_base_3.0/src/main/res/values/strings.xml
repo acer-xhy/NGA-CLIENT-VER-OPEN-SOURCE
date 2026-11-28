@@ -4,6 +4,7 @@
     <string name="app_name">NGA客户端</string>
     <string name="menu_login">登录</string>
     <string name="menu_setting">设置</string>
+    <string name="menu_cache_management">缓存管理</string>
     <string name="menu_exit">退出</string>
     <string name="username">用户名</string>
     <string name="dbusername">豆瓣妹子用户邮箱</string>
@@ -390,6 +391,7 @@
 
     <!-- error -->
     <string name="error_load_failed">加载失败，请重试！</string>
+    <string name="empty_cache_topic">还没有缓存帖子\n在帖子详情页点击“缓存本帖”后会显示在这里</string>
     <string name="error_login_again">请重新登录！</string>
     <string name="error_network">网络错误</string>
 

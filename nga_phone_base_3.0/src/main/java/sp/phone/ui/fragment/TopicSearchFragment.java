@@ -57,6 +57,8 @@ public class TopicSearchFragment extends BaseFragment implements View.OnClickLis
 
     public View mLoadingView;
 
+    protected TextView mEmptyTextView;
+
     protected TopicListPresenter mPresenter;
 
     @Override
@@ -143,6 +145,7 @@ public class TopicSearchFragment extends BaseFragment implements View.OnClickLis
             }
         });
         mListView.setEmptyView(view.findViewById(R.id.empty_view));
+        mEmptyTextView = view.findViewById(R.id.tv_empty);
         mListView.setAdapter(mAdapter);
         if (PhoneConfiguration.getInstance().useSolidColorBackground()) {
             int padding = PhoneConfiguration.getInstance().useSolidColorBackground() ? ContextUtils.getDimension(R.dimen.topic_list_item_padding) : 0;
@@ -173,6 +176,7 @@ public class TopicSearchFragment extends BaseFragment implements View.OnClickLis
         mPresenter.getNextTopicList().observe(getViewLifecycleOwner(), this::setData);
 
         mPresenter.getErrorMsg().observe(getViewLifecycleOwner(), res -> {
+            onLoadError();
             showToast(res);
             setNextPageEnabled(false);
         });
@@ -223,6 +227,17 @@ public class TopicSearchFragment extends BaseFragment implements View.OnClickLis
     public void setData(TopicListInfo result) {
         mTopicListInfo = result;
         mAdapter.setData(result.getThreadPageList());
+    }
+
+    /** 空列表不等于加载失败；具体页面可覆盖成自己的空态语义。 */
+    protected void setEmptyText(int resId) {
+        if (mEmptyTextView != null) {
+            mEmptyTextView.setText(resId);
+        }
+    }
+
+    protected void onLoadError() {
+        setEmptyText(R.string.error_load_failed);
     }
 
     public void clearData() {

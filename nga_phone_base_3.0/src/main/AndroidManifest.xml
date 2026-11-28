@@ -73,6 +73,12 @@
             android:launchMode="singleTop" />
 
         <activity android:screenOrientation="portrait"
+            android:name=".activity.CacheManagementActivity"
+            android:configChanges="orientation|screenSize"
+            android:label="@string/menu_cache_management"
+            android:launchMode="singleTop" />
+
+        <activity android:screenOrientation="portrait"
             android:name=".activity.TopicListActivity"
             android:configChanges="orientation|screenSize|locale|screenLayout|smallestScreenSize"
             android:exported="true">

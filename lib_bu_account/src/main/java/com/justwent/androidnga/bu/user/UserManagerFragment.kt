@@ -1,7 +1,6 @@
 package com.justwent.androidnga.bu.user
 
 import android.os.Bundle
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,14 +26,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
-import coil.compose.rememberAsyncImagePainter
+import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.justwen.androidnga.base.router.Router
 import com.client.androidnga.account.R
 import com.justwen.androidnga.base.activity.ARouterConstants
 import com.justwen.androidnga.ui.compose.BaseComposeFragment
+import com.justwen.androidnga.ui.compose.widget.GlideAsyncImage
 import com.justwent.androidnga.bu.UserManager
 import sp.phone.common.User
 
@@ -98,11 +97,6 @@ class UserManagerFragment : BaseComposeFragment() {
                     .weight(1f)
                     .padding(top = 4.dp, bottom = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                val avatarPainter: Painter = rememberAsyncImagePainter(
-                    model = user.avatarUrl ?: "",
-                    error = painterResource(id = R.drawable.drawerdefaulticon),
-                    placeholder = painterResource(id = R.drawable.drawerdefaulticon),
-                )
                 val activeIndex = UserManager.getActiveIndexLiveData().observeAsState()
                 val selected = (activeIndex.value == index)
                 RadioButton(
@@ -114,12 +108,16 @@ class UserManagerFragment : BaseComposeFragment() {
                     }
                 )
 
-                Image(
+                GlideAsyncImage(
+                    model = user.avatarUrl ?: "",
+                    contentDescription = "",
                     modifier = Modifier
                         .size(36.dp)
                         .clip(shape = RoundedCornerShape(15.dp)),
-                    painter = avatarPainter,
-                    contentDescription = ""
+                    placeholderRes = R.drawable.drawerdefaulticon,
+                    errorRes = R.drawable.drawerdefaulticon,
+                    contentScale = ContentScale.Crop,
+                    diskCacheStrategy = DiskCacheStrategy.RESOURCE,
                 )
                 Text(
                     text = user.mNickName,

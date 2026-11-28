@@ -29,7 +29,10 @@ public class CustomGlideModule extends AppGlideModule {
         RequestOptions requestOptions = new RequestOptions();
         requestOptions = requestOptions.format(DecodeFormat.PREFER_ARGB_8888);
         builder.setDefaultRequestOptions(requestOptions);
-        builder.setDiskCache(new InternalCacheDiskCacheFactory(context));
+        int diskLimitMb = GlideCacheConfig.getConfiguredLimitMb(context);
+        builder.setDiskCache(new InternalCacheDiskCacheFactory(
+                context, GlideCacheConfig.getConfiguredLimitBytes(context)));
+        GlideCacheConfig.markAppliedLimitMb(context, diskLimitMb);
     }
 
 }

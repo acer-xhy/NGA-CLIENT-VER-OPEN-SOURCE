@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <Preference
+        android:key="cache_total"
+        android:persistent="false"
+        android:selectable="false"
+        android:summary="正在统计应用占用…"
+        android:title="本应用实际占用" />
+
+    <PreferenceCategory android:title="数据库缓存">
+
+        <Preference
+            android:key="cache_database"
+            android:persistent="false"
+            android:summary="正在统计…"
+            android:title="数据库文件" />
+
+        <Preference
+            android:key="cache_database_post"
+            android:persistent="false"
+            android:summary="正在统计…"
+            android:title="帖子缓存数据" />
+
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="图片缓存">
+
+        <Preference
+            android:key="cache_image"
+            android:persistent="false"
+            android:summary="正在统计…"
+            android:title="图片缓存（Glide）" />
+
+        <EditTextPreference
+            android:key="cache_image_limit"
+            android:defaultValue="250"
+            android:dialogMessage="范围 50–2000 MB，建议 250 MB。修改后需重启应用生效。"
+            android:dialogTitle="设置 Glide 磁盘缓存上限"
+            android:inputType="number"
+            android:persistent="false"
+            android:summary="正在读取…"
+            android:title="Glide 磁盘缓存上限（MB）" />
+
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="其他缓存">
+
+        <Preference
+            android:key="cache_webview"
+            android:persistent="false"
+            android:summary="正在统计…"
+            android:title="WebView 网页缓存" />
+
+        <Preference
+            android:key="cache_webview_data"
+            android:persistent="false"
+            android:selectable="false"
+            android:summary="正在统计…"
+            android:title="WebView 站点与运行数据" />
+
+        <Preference
+            android:key="cache_update"
+            android:persistent="false"
+            android:summary="正在统计…"
+            android:title="更新缓存" />
+
+        <Preference
+            android:key="cache_legacy"
+            android:persistent="false"
+            android:summary="正在统计…"
+            android:title="旧版网页内核缓存" />
+
+        <Preference
+            android:key="cache_board"
+            android:persistent="false"
+            android:summary="正在统计…"
+            android:title="版面列表缓存" />
+
+        <Preference
+            android:key="cache_other"
+            android:persistent="false"
+            android:summary="正在统计…"
+            android:title="其他临时文件" />
+
+    </PreferenceCategory>
+
+</PreferenceScreen>

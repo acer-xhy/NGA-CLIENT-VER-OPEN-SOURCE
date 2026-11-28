@@ -3,6 +3,7 @@ package sp.phone.ui.fragment;
 import android.content.Context;
 import android.graphics.Typeface;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -14,9 +15,12 @@ import java.util.Locale;
 
 import gov.anzong.androidnga.R;
 import gov.anzong.androidnga.base.util.ThreadUtils;
+import gov.anzong.androidnga.base.util.ToastUtils;
+import gov.anzong.androidnga.db.cache.CacheStorageRepository;
 import gov.anzong.androidnga.db.cache.DatabaseUsage;
 import gov.anzong.androidnga.db.cache.DatabaseUsageRepository;
 import gov.anzong.androidnga.db.cache.TableUsage;
+import sp.phone.ui.fragment.dialog.AlertDialogFragment;
 
 /**
  * 设置 - 数据库占用详情：合计空间 + 每个库每张表的行数与数据量。
@@ -28,19 +32,60 @@ public class SettingsDatabaseFragment extends BaseFragment {
 
     private TextView mTotalView;
 
+    private TextView mClearPostsView;
+
     @Override
     public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
         View rootView = inflater.inflate(R.layout.fragment_settings_database, container, false);
         mStatsContainer = rootView.findViewById(R.id.container_stats);
         mTotalView = rootView.findViewById(R.id.tv_total);
+        mClearPostsView = rootView.findViewById(R.id.btn_clear_posts);
+        mClearPostsView.setOnClickListener(view -> showClearPostDialog());
         loadUsage();
         return rootView;
     }
 
     @Override
     public void onResume() {
-        setTitle("数据库占用");
+        setTitle(getTitleText());
         super.onResume();
+    }
+
+    private String getTitleText() {
+        Bundle arguments = getArguments();
+        String title = arguments == null ? null : arguments.getString("title");
+        return TextUtils.isEmpty(title) ? "数据库占用" : title;
+    }
+
+    private void showClearPostDialog() {
+        AlertDialogFragment dialogFragment = AlertDialogFragment.create(
+                "清理帖子缓存数据",
+                "将删除本地缓存库中的楼层正文（cache_post），并压缩数据库文件。"
+                        + "缓存列表、阅读进度、账号、收藏和浏览历史不受影响；"
+                        + "再次打开帖子会重新下载，清理后无法离线查看已缓存的正文。");
+        dialogFragment.setPositiveClickListener((dialog, which) -> clearPostCache());
+        dialogFragment.show(getParentFragmentManager(), "clear_post_cache_detail");
+    }
+
+    private void clearPostCache() {
+        if (getContext() == null) {
+            return;
+        }
+        final Context appContext = getContext().getApplicationContext();
+        ToastUtils.info("正在清理帖子缓存…");
+        ThreadUtils.postOnSubThread(() -> {
+            final boolean success = CacheStorageRepository.INSTANCE.clearPostCache(appContext);
+            ThreadUtils.postOnMainThread(() -> {
+                if (isAdded()) {
+                    if (success) {
+                        ToastUtils.success("帖子缓存已清理");
+                    } else {
+                        ToastUtils.error("帖子缓存清理失败，请稍后重试");
+                    }
+                    loadUsage();
+                }
+            });
+        });
     }
 
     private void loadUsage() {

@@ -151,11 +151,17 @@ object ForumBoardRepository {
         context: Context,
         boardList: List<BoardEntity>,
         scopeKey: String = AccountDataScope.currentScopeKey()
-    ) {
-        val boardJson = JSON.toJSONString(boardList)
-        val dataFile = File(context.filesDir, bookmarkFileName(scopeKey))
-        // 收藏顺序完全依赖这个数组的行序，写坏一次就等于顺序全丢，必须原子写
-        Files.writeFileAtomic(dataFile, boardJson)
+    ): Boolean {
+        return try {
+            val boardJson = JSON.toJSONString(boardList)
+            val dataFile = File(context.filesDir, bookmarkFileName(scopeKey))
+            // 收藏顺序完全依赖这个数组的行序，写坏一次就等于顺序全丢，必须原子写
+            Files.writeFileAtomic(dataFile, boardJson)
+            true
+        } catch (e: Exception) {
+            LogUtils.e("ForumBoardRepository", "writeBookmarkBoard: ${e.message}")
+            false
+        }
     }
 
     private fun bookmarkFileName(scopeKey: String): String {
@@ -182,12 +188,17 @@ object ForumBoardRepository {
     }
 
 
-    fun writeLocalBoardList(context: Context, boardList: List<BoardEntity>) {
-        PreferenceUtils.putData(BOARD_LOCAL_VERSION_KEY, BOARD_LOCAL_VERSION_CURRENT)
-        val boardJson = JSON.toJSONString(boardList)
-        val fileName = BOARD_FILE_NAME
-        val dataFile = File(context.filesDir, fileName)
-        Files.writeFileAtomic(dataFile, boardJson)
+    fun writeLocalBoardList(context: Context, boardList: List<BoardEntity>): Boolean {
+        return try {
+            val boardJson = JSON.toJSONString(boardList)
+            val dataFile = File(context.filesDir, BOARD_FILE_NAME)
+            Files.writeFileAtomic(dataFile, boardJson)
+            PreferenceUtils.putData(BOARD_LOCAL_VERSION_KEY, BOARD_LOCAL_VERSION_CURRENT)
+            true
+        } catch (e: Exception) {
+            LogUtils.e("ForumBoardRepository", "writeLocalBoardList: ${e.message}")
+            false
+        }
     }
 
     suspend fun requestRemoteBoardList(context: Context): ForumsListBean? {
@@ -195,10 +206,11 @@ object ForumBoardRepository {
             val url = Utils.getNGAHost() + FORUM_URL
             val result = RetrofitHelper.getInstance().serviceKt.getString(url).awaitString()
             val bean = JSON.parseObject(result, ForumsListBean::class.java)
-            if (bean != null) {
-                writeRemoteBoardList(context, result)
+            if (bean != null && writeRemoteBoardList(context, result)) {
+                // 返回刚成功写入本地的那份对象，不再立刻读文件。
+                return bean
             }
-            return bean
+            return null
         }  catch (e: Exception) {
             // 诊断（样本收集期保留）：保留完整栈，便于定位是签名被裁还是业务异常
             LogUtils.e("ForumBoardRepository", "requestRemoteBoardList: ${e.message}\n${android.util.Log.getStackTraceString(e)}")
@@ -217,11 +229,16 @@ object ForumBoardRepository {
         return JSON.parseObject(result, ForumsListBean::class.java)
     }
 
-    private fun writeRemoteBoardList(context: Context, boardJson: String) {
-        val fileName = BOARD_REMOTE_FILE_NAME
-        val dataFile = File(context.filesDir, fileName)
-        PreferenceUtils.putData(BOARD_LOCAL_VERSION_KEY, BOARD_LOCAL_VERSION_CURRENT)
-        Files.writeFileAtomic(dataFile, boardJson)
+    private fun writeRemoteBoardList(context: Context, boardJson: String): Boolean {
+        return try {
+            val dataFile = File(context.filesDir, BOARD_REMOTE_FILE_NAME)
+            Files.writeFileAtomic(dataFile, boardJson)
+            PreferenceUtils.putData(BOARD_LOCAL_VERSION_KEY, BOARD_LOCAL_VERSION_CURRENT)
+            true
+        } catch (e: Exception) {
+            LogUtils.e("ForumBoardRepository", "writeRemoteBoardList: ${e.message}")
+            false
+        }
     }
 
 }

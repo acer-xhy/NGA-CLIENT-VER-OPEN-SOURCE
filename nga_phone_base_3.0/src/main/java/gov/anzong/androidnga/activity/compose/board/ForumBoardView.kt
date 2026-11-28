@@ -37,10 +37,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import coil.compose.rememberAsyncImagePainter
+import com.bumptech.glide.load.engine.DiskCacheStrategy
+import com.justwen.androidnga.ui.compose.widget.GlideAsyncImage
 import com.justwen.androidnga.ui.compose.widget.TabLayoutWithPager
 import gov.anzong.androidnga.R
 import gov.anzong.androidnga.base.util.ContextUtils
@@ -120,14 +122,14 @@ private fun ForumBoardGridItemView(
             )
         } else {
             val url = getResUrl(child)
-            Image(
+            GlideAsyncImage(
+                model = url,
+                contentDescription = "",
                 modifier = Modifier.size(imageSize),
-                painter = rememberAsyncImagePainter(
-                    model = url,
-                    placeholder = painterResource(id = R.drawable.default_board_icon),
-                    error = painterResource(id = R.drawable.default_board_icon)
-                ),
-                contentDescription = ""
+                placeholderRes = R.drawable.default_board_icon,
+                errorRes = R.drawable.default_board_icon,
+                contentScale = ContentScale.Crop,
+                diskCacheStrategy = DiskCacheStrategy.RESOURCE,
             )
         }
         Text(

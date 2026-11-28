@@ -1,8 +1,27 @@
 name: "Validate Gradle Wrapper"
-on: [push, pull_request]
+
+# 只在 wrapper 相关文件变化时校验，避免每次 push/PR 都占用一次 runner
+on:
+  push:
+    paths:
+      - 'gradle/wrapper/**'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - '.github/workflows/gradle-wrapper-validation.yml'
+  pull_request:
+    paths:
+      - 'gradle/wrapper/**'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - '.github/workflows/gradle-wrapper-validation.yml'
 
 permissions:
   contents: read
+
+# 同一 ref 连续推送时取消旧任务，避免重复校验排队
+concurrency:
+  group: wrapper-validation-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   validation:

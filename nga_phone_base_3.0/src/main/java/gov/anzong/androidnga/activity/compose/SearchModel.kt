@@ -78,8 +78,10 @@ class SearchModel {
                     keyList.removeAt(keyList.size - 1)
                 }
             }
-            saveHistory(searchMode, keyList)
-            return readHistory(searchMode).toList()
+            if (saveHistory(searchMode, keyList)) {
+                return keyList.toList()
+            }
+            return null
         }
         return null
     }
@@ -87,15 +89,20 @@ class SearchModel {
     fun deleteHistory(searchMode: Int, key: String): List<String>? {
         val keyList = getHistoryKeyList(searchMode)
         if (keyList.remove(key)) {
-            saveHistory(searchMode, keyList)
-            return readHistory(searchMode).toList()
+            if (saveHistory(searchMode, keyList)) {
+                return keyList.toList()
+            }
+            return null
         } else {
             return null
         }
     }
 
-    private fun saveHistory(searchMode: Int, keyList: List<String>) {
-        PreferenceUtils.putData(getPreferenceKey(searchMode), JSON.toJSONString(keyList))
+    private fun saveHistory(searchMode: Int, keyList: List<String>): Boolean {
+        return PreferenceUtils.putDataSync(
+            getPreferenceKey(searchMode),
+            JSON.toJSONString(keyList)
+        )
     }
 
     companion object {

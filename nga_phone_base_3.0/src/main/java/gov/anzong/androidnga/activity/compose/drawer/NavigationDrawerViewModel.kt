@@ -14,6 +14,7 @@ import com.justwen.androidnga.base.router.Router
 import com.justwent.androidnga.bu.UserManager
 import gov.anzong.androidnga.R
 import gov.anzong.androidnga.activity.AboutActivity
+import gov.anzong.androidnga.activity.CacheManagementActivity
 import gov.anzong.androidnga.activity.SettingsActivity
 import gov.anzong.androidnga.activity.TopicCacheActivity
 import gov.anzong.androidnga.activity.compose.board.ForumBoardViewModel.addBookmarkBoard
@@ -84,6 +85,10 @@ class NavigationDrawerViewModel : ViewModel() {
 
     fun startAboutNgaClient(activity: Activity) {
         activity.startActivity(Intent(activity, AboutActivity::class.java))
+    }
+
+    fun startCacheManagement(activity: Activity) {
+        activity.startActivity(Intent(activity, CacheManagementActivity::class.java))
     }
 
     fun startNotificationActivity(activity: Activity) {
