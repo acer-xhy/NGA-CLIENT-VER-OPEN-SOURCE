@@ -163,7 +163,7 @@ class NavigationDrawerFragment : BaseComposeFragment() {
             val msg: String
             val subMsg: String
             if (userCount > 1) {
-                msg = "已登录${userCount}个账户，点击切换"
+                msg = "已登录${userCount}个账户，点右侧箭头切换"
                 subMsg = "当前：${user?.nickName}(${user?.userId})"
             } else if (userCount == 1) {
                 msg = "已登录${userCount}个账户"
@@ -227,7 +227,9 @@ class NavigationDrawerFragment : BaseComposeFragment() {
                         modifier = Modifier
                             .padding(end = 16.dp),
                         onClick = {
-                            activeIndex = UserManager.toggleUser(true)
+                            // 切换命令由 UserManager 的串行队列计算并执行，这里不再用返回值
+                            // 抢先把本地 activeIndex 改成预测值，避免连续点击时跳错账号。
+                            UserManager.toggleUser(true)
                         }) {
                         Icon(
                             painter = painterResource(R.drawable.ic_action_next_item),

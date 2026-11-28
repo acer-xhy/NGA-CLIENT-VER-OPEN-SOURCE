@@ -134,7 +134,7 @@ class UserManagerFragment : BaseComposeFragment() {
                 Icon(
                     imageVector = Icons.Default.Delete,
                     tint = Color.Gray,
-                    contentDescription = "新增",
+                    contentDescription = "删除账号",
                 )
             }
 

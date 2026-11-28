@@ -36,6 +36,13 @@ public class User implements JavaBean {
     @ColumnInfo(name = "sort_order", defaultValue = "0")
     public int mSortOrder;
 
+    /**
+     * 当前活动账号标记。活动账号以 uid 为准，索引只是列表位置；
+     * 落库是为了脱离 SharedPreferences 也能恢复“当前是谁”。
+     */
+    @ColumnInfo(name = "is_active", defaultValue = "0")
+    public boolean mIsActive;
+
     public User() {
     }
 

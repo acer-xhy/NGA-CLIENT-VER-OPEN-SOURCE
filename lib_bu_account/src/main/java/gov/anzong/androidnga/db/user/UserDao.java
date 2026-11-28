@@ -16,7 +16,11 @@ import sp.phone.common.User;
 @Dao
 public interface UserDao {
 
-    @Query("SELECT * from users ORDER BY sort_order ASC")
+    /**
+     * sort_order 是显式顺序；同一 sort_order 的旧数据再按 rowid 稳定排序。
+     * 活动账号用 is_active / uid 定位，不依赖列表下标。
+     */
+    @Query("SELECT * from users ORDER BY sort_order ASC, rowid ASC")
     List<User> loadUser();
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
