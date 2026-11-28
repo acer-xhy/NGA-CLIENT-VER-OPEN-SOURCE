@@ -29,6 +29,7 @@ import gov.anzong.androidnga.common.util.NLog;
 import gov.anzong.androidnga.common.util.ReflectUtils;
 import gov.anzong.androidnga.db.AppDatabase;
 import gov.anzong.androidnga.db.cache.CacheDatabase;
+import gov.anzong.androidnga.db.cache.CacheStorageRepository;
 import gov.anzong.androidnga.router.NgaRouteTable;
 import gov.anzong.androidnga.account.AccountDataScope;
 import sp.phone.common.UserManagerImpl;
@@ -61,6 +62,8 @@ public class NgaClientApp extends Application {
         VersionUpgradeHelper.upgrade();
         AppDatabase.init(this);
         CacheDatabase.init(this);
+        ThreadUtils.postOnSubThread(() ->
+                CacheStorageRepository.INSTANCE.clearLegacyCoilCache(this));
         initCoreModule();
         initRouter();
         checkIn();

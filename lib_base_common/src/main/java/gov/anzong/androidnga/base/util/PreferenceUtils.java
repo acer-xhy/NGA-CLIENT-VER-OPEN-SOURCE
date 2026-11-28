@@ -66,6 +66,15 @@ public class PreferenceUtils {
         sPreferences.edit().putString(key, value).apply();
     }
 
+    /** 同步写入并返回是否成功，供“写成功才信任对象”的缓存更新使用。 */
+    public static boolean putDataSync(String key, String value) {
+        return sPreferences.edit().putString(key, value).commit();
+    }
+
+    public static boolean putDataSync(String key, boolean value) {
+        return sPreferences.edit().putBoolean(key, value).commit();
+    }
+
     public static void putData(String key, int value) {
         sPreferences.edit().putInt(key, value).apply();
     }

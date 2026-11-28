@@ -5,6 +5,7 @@ import android.app.Dialog;
 import android.content.Intent;
 import android.os.Bundle;
 import android.text.TextUtils;
+import android.view.ViewGroup;
 import android.widget.ImageView;
 
 import androidx.annotation.NonNull;
@@ -29,7 +30,10 @@ public class AvatarDialogFragment extends BaseDialogFragment {
 
         ImageView avatarView = new ImageView(getContext());
         int padding = getResources().getDimensionPixelSize(R.dimen.material_standard);
+        int size = (int) (240 * getResources().getDisplayMetrics().density);
         avatarView.setPadding(0, padding, 0, 0);
+        avatarView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        avatarView.setLayoutParams(new ViewGroup.LayoutParams(size, size));
         ImageUtils.loadAvatar(avatarView, url);
         if (!TextUtils.isEmpty(url)) {
             avatarView.setOnClickListener(v -> {

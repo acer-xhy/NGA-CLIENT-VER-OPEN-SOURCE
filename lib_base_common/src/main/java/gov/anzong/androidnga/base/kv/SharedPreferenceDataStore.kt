@@ -25,6 +25,11 @@ class SharedPreferenceDataStore(fileName: String? = null, private val autoApply:
         }
     }
 
+    /** 同步写入并返回是否成功；用于“写成功才信任内存对象”的缓存更新。 */
+    override fun putDataSync(key: String, value: String?): Boolean {
+        return kvStoreEditor.putString(key, value).commit()
+    }
+
     override fun putData(key: String, value: Int) {
         kvStoreEditor.putInt(key, value)
         if (autoApply) {

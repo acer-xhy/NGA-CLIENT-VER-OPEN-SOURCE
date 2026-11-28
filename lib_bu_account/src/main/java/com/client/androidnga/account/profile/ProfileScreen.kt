@@ -63,9 +63,10 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import coil.compose.AsyncImage
+import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.client.androidnga.account.R
 import com.justwen.androidnga.ui.compose.widget.CircularProgressIndicatorView
+import com.justwen.androidnga.ui.compose.widget.GlideAsyncImage
 import com.justwen.androidnga.ui.compose.widget.OptionActionMenu
 import com.justwen.androidnga.ui.compose.widget.OptionMenuData
 import gov.anzong.androidnga.common.view.WebViewEx
@@ -167,18 +168,19 @@ fun ImageCollapsingToolbarScreen(
                     .fillMaxWidth()
                     .clipToBounds()
             ) {
-                AsyncImage(
+                GlideAsyncImage(
                     model = state.avatarUrl,
-                    placeholder = painterResource(R.drawable.drawerdefaulticon),
-                    error = painterResource(R.drawable.drawerdefaulticon),
                     contentDescription = null,
-                    contentScale = ContentScale.FillWidth,
                     modifier = Modifier
                         .matchParentSize()
                         .graphicsLayer {
                             alpha = 1f - collapsedFraction
                             translationY = -40.dp.toPx() * collapsedFraction
-                        }
+                        },
+                    placeholderRes = R.drawable.drawerdefaulticon,
+                    errorRes = R.drawable.drawerdefaulticon,
+                    contentScale = ContentScale.Crop,
+                    diskCacheStrategy = DiskCacheStrategy.AUTOMATIC,
                 )
 
                 Box(
@@ -283,16 +285,17 @@ private fun ProfileHeaderContent(
             modifier = Modifier.width(avatarSpacing)
         )
 
-        AsyncImage(
+        GlideAsyncImage(
             model = content.avatarUrl,
-            placeholder = painterResource(R.drawable.drawerdefaulticon),
-            error = painterResource(R.drawable.drawerdefaulticon),
             contentDescription = "用户头像",
-            contentScale = ContentScale.Crop,
             modifier = Modifier
                 .size(avatarSize)
                 .alpha(expandedFraction)
-                .clip(CircleShape)
+                .clip(CircleShape),
+            placeholderRes = R.drawable.drawerdefaulticon,
+            errorRes = R.drawable.drawerdefaulticon,
+            contentScale = ContentScale.Crop,
+            diskCacheStrategy = DiskCacheStrategy.RESOURCE,
         )
 
         Spacer(

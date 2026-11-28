@@ -25,6 +25,7 @@ import gov.anzong.androidnga.base.util.ContextUtils;
 import gov.anzong.androidnga.base.util.ThreadUtils;
 import gov.anzong.androidnga.base.util.ToastUtils;
 import gov.anzong.androidnga.common.PreferenceKey;
+import gov.anzong.androidnga.db.cache.CacheStorageRepository;
 import gov.anzong.androidnga.ui.fragment.BasePreferenceFragment;
 import sp.phone.common.UserManagerImpl;
 import sp.phone.theme.ThemeManager;
@@ -57,20 +58,28 @@ public class SettingsFragment extends BasePreferenceFragment implements Preferen
     }
 
     private void clearCache() {
+        Context appContext = ContextUtils.getContext().getApplicationContext();
+        Glide.get(appContext).clearMemory();
+        ToastUtils.info("正在清理缓存…");
         ThreadUtils.postOnSubThread(() -> {
-            // 清除glide缓存
-            Glide.get(ContextUtils.getContext()).clearDiskCache();
-            // 清除avatar数据
+            boolean success = CacheStorageRepository.INSTANCE.clearImageCaches(appContext);
+            // 清除avatar数据，下次进入资料页重新拉取
             UserManagerImpl.getInstance().clearAvatarUrl();
             // 清除之前的使用过的awp缓存数据
             try {
-                FileUtils.deleteDirectory(ContextUtils.getContext().getDir("awp", Context.MODE_PRIVATE));
-                FileUtils.deleteDirectory(ContextUtils.getContext().getDir("sogou_webview", Context.MODE_PRIVATE));
+                FileUtils.deleteDirectory(appContext.getDir("awp", Context.MODE_PRIVATE));
+                FileUtils.deleteDirectory(appContext.getDir("sogou_webview", Context.MODE_PRIVATE));
             } catch (IOException e) {
                 e.printStackTrace();
             }
+            ThreadUtils.postOnMainThread(() -> {
+                if (success) {
+                    ToastUtils.success("缓存清除成功");
+                } else {
+                    ToastUtils.error("缓存清除失败，请稍后重试");
+                }
+            });
         });
-        ToastUtils.success("缓存清除成功");
     }
 
     @Override

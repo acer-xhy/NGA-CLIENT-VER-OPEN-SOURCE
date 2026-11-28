@@ -115,9 +115,9 @@ keyPassword=<key 密码>
 
 | 文件 | 触发 | 作用 |
 | --- | --- | --- |
-| `build.yml` | 推送 `master`、手动触发 | `assembleDebug` 冒烟，上传 debug 包 artifact |
-| `release.yml` | 推送任意 tag；手动触发 | 校验 tag 与版本号一致 → 还原 keystore → `assembleRelease` → 验产物版本与签名 → 打包 mapping → 创建**草稿** Release → 生成并上传应用内更新清单 `update.json` → 回写源码 tag 与安装包 SHA-256（手动触发只构建、不建 Release） |
-| `gradle-wrapper-validation.yml` | 推送、PR | 比对 wrapper jar 的 SHA-256 与 Gradle 官方清单，防止供应链替换 |
+| `build.yml` | 推送 `master`（仅文档/许可证改动不触发）、手动触发 | `assembleDebug` 冒烟，上传 debug 包 artifact |
+| `release.yml` | 推送版本 tag（数字或 `v` 开头）；手动触发 | 校验 tag 与版本号一致 → 还原 keystore → `assembleRelease` → 验产物版本与签名 → 打包 mapping → 创建**草稿** Release → 生成并上传应用内更新清单 `update.json` → 回写源码 tag 与安装包 SHA-256（手动触发只构建、不建 Release） |
+| `gradle-wrapper-validation.yml` | 推送/PR 且改动 wrapper 相关文件 | 比对 wrapper jar 的 SHA-256 与 Gradle 官方清单，防止供应链替换 |
 
 发版流程：
 
@@ -126,6 +126,8 @@ keyPassword=<key 密码>
 3. 打 annotated tag（必须与 `appVersion` 完全一致）并推送；
 4. 等 `release.yml` 跑完，在 Releases 页面核对草稿的产物、说明与 `update.json`；
 5. 确认无误后手动 Publish —— 流水线只出草稿，不会自动对外发布；Publish 之后 `/releases/latest` 才会指向新版本，客户端也才能检查到它。
+
+tag 一旦推送就不要删除、移动或重建。发布失败请修改版本号并发新的 patch tag，避免重复触发 `release.yml` 和产生重复 Release。
 
 ## 许可证
 

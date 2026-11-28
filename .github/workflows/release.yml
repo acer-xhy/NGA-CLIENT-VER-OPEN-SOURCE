@@ -1,11 +1,12 @@
 name: Release APK
 
-# 只在 tag 上触发。用 '*' 而不是字符类，避免 filter 语法差异导致数字 tag 漏触发；
-# 真正的格式校验（必须 x.y.z 或 vx.y.z）由 job 第一步负责，打错 tag 会立即失败
+# 只在版本 tag 上触发：数字开头（如 1.0.2）或 v 开头（如 v1.0.2）。
+# 普通标签不再启动完整发布；job 第一步仍会严格校验 x.y.z 格式。
 on:
   push:
     tags:
-      - '*'
+      - '[0-9]*'
+      - 'v*'
   # 手动试跑：只构建并上传 artifact 校验签名，不创建 Release（见 job 里的 if 判断）
   workflow_dispatch:
 

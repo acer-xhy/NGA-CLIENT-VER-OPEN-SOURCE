@@ -44,7 +44,8 @@ dependencies {
     api "androidx.compose.material:material-icons-core:1.7.8"
     debugApi "androidx.compose.ui:ui-tooling:$compose_ui_version"
 
-    api "io.coil-kt:coil-compose:2.7.0"
+    // Compose 图片统一走 Glide 的稳定 View API；不引入仍处于 beta 的 glide-compose。
+    api 'com.github.bumptech.glide:glide:5.0.10'
 
     api "androidx.compose.runtime:runtime-livedata:$compose_version"
 

@@ -24,7 +24,7 @@ import sp.phone.util.ActivityUtils;
 
 public class SaveImageTask {
 
-    private Context mContext;
+    private final Context mContext;
 
     private int mDownloadCount;
 
@@ -32,8 +32,8 @@ public class SaveImageTask {
 
     private Subscription mSubscription;
 
-    public SaveImageTask() {
-        mContext = ContextUtils.getContext();
+    public SaveImageTask(Context context) {
+        mContext = context.getApplicationContext();
     }
 
     public static class DownloadResult {

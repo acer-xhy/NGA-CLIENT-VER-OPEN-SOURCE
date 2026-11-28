@@ -56,6 +56,10 @@ interface CacheDao {
     @Query("DELETE FROM cache_post WHERE uid = :uid AND tid = :tid")
     fun deletePostsByTopic(uid: String, tid: Int)
 
+    /** 缓存管理里的「清理帖子缓存」：只删楼层正文，保留缓存列表、阅读进度和页信息。 */
+    @Query("DELETE FROM cache_post")
+    fun clearAllPosts(): Int
+
     @Query("DELETE FROM cache_page WHERE uid = :uid AND tid = :tid")
     fun deletePagesByTopic(uid: String, tid: Int)
 

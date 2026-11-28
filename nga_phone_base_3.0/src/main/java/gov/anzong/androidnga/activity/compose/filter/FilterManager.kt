@@ -34,16 +34,10 @@ object FilterManager : IFilterManagerService {
         var dataStr = filterDataStore.getData(FILTER_USER_KEY, "")
         if (dataStr.isNullOrEmpty()) {
             dataStr = PreferenceUtils.getData(DEPRECATED_FILTER_USER_LIST, "")
-            if (dataStr.isNotEmpty()) {
-                filterDataStore.putData(FILTER_USER_KEY, dataStr)
+            if (dataStr.isNotEmpty() && !filterDataStore.putDataSync(FILTER_USER_KEY, dataStr)) {
+                dataStr = ""
             }
         }
-        reloadFilterUserList()
-    }
-
-    private fun reloadFilterUserList() {
-        userFilterList.clear()
-        val dataStr = filterDataStore.getData(FILTER_USER_KEY, "")
         if (!dataStr.isNullOrEmpty()) {
             userFilterList.addAll(JSON.parseArray(dataStr, User::class.java))
             userFilterList.removeIf { user: User -> user.userId == null }
@@ -54,16 +48,10 @@ object FilterManager : IFilterManagerService {
         var dataStr = filterDataStore.getData(FILTER_WORD_KEY, "")
         if (dataStr.isNullOrEmpty()) {
             dataStr = PreferenceUtils.getData(FILTER_WORD_KEY, "")
-            if (dataStr.isNotEmpty()) {
-                filterDataStore.putData(FILTER_WORD_KEY, dataStr)
+            if (dataStr.isNotEmpty() && !filterDataStore.putDataSync(FILTER_WORD_KEY, dataStr)) {
+                dataStr = ""
             }
         }
-        reloadFilterWordList()
-    }
-
-    private fun reloadFilterWordList() {
-        wordFilterList.clear()
-        val dataStr = filterDataStore.getData(FILTER_WORD_KEY, "")
         if (!dataStr.isNullOrEmpty()) {
             wordFilterList.addAll(JSON.parseArray(dataStr, FilterKeyword::class.java))
         }
@@ -76,18 +64,23 @@ object FilterManager : IFilterManagerService {
     fun addFilterUser(user: User) {
         if (userFilterList.contains(user)) {
             return
-        } else {
-            val nextList = userFilterList + user
-            filterDataStore.putData(FILTER_USER_KEY, JSON.toJSONString(nextList))
-            reloadFilterUserList()
+        }
+        val nextList = userFilterList + user
+        if (filterDataStore.putDataSync(FILTER_USER_KEY, JSON.toJSONString(nextList))) {
+            // 写成功才把刚保存的这份对象作为内存结果。
+            userFilterList.clear()
+            userFilterList.addAll(nextList)
         }
     }
 
     fun removeFilterUser(user: User) {
-        if (userFilterList.contains(user)) {
-            val nextList = userFilterList - user
-            filterDataStore.putData(FILTER_USER_KEY, JSON.toJSONString(nextList))
-            reloadFilterUserList()
+        if (!userFilterList.contains(user)) {
+            return
+        }
+        val nextList = userFilterList - user
+        if (filterDataStore.putDataSync(FILTER_USER_KEY, JSON.toJSONString(nextList))) {
+            userFilterList.clear()
+            userFilterList.addAll(nextList)
         }
     }
 
@@ -96,24 +89,26 @@ object FilterManager : IFilterManagerService {
     }
 
     fun addFilterWord(word: String) {
-        val filterWord =
-            FilterKeyword(word)
+        val filterWord = FilterKeyword(word)
         if (wordFilterList.contains(filterWord)) {
             return
-        } else {
-            val nextList = wordFilterList + filterWord
-            filterDataStore.putData(FILTER_WORD_KEY, JSON.toJSONString(nextList))
-            reloadFilterWordList()
+        }
+        val nextList = wordFilterList + filterWord
+        if (filterDataStore.putDataSync(FILTER_WORD_KEY, JSON.toJSONString(nextList))) {
+            wordFilterList.clear()
+            wordFilterList.addAll(nextList)
         }
     }
 
     fun removeFilterWord(word: String) {
-        val filterWord =
-            FilterKeyword(word)
-        if (wordFilterList.contains(filterWord)) {
-            val nextList = wordFilterList - filterWord
-            filterDataStore.putData(FILTER_WORD_KEY, JSON.toJSONString(nextList))
-            reloadFilterWordList()
+        val filterWord = FilterKeyword(word)
+        if (!wordFilterList.contains(filterWord)) {
+            return
+        }
+        val nextList = wordFilterList - filterWord
+        if (filterDataStore.putDataSync(FILTER_WORD_KEY, JSON.toJSONString(nextList))) {
+            wordFilterList.clear()
+            wordFilterList.addAll(nextList)
         }
     }
 

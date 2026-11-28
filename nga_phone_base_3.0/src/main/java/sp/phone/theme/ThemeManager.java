@@ -119,9 +119,12 @@ public class ThemeManager implements SharedPreferences.OnSharedPreferenceChangeL
 
     public void setNightMode(boolean isNightMode) {
         SharedPreferences sp = ContextUtils.getSharedPreferences(PreferenceKey.PERFERENCE);
-        sp.edit().putBoolean(PreferenceKey.NIGHT_MODE, isNightMode).apply();
-        // 写完立刻从本地 SP 回读，不依赖异步监听器到达的时机。
-        mNightMode = sp.getBoolean(PreferenceKey.NIGHT_MODE, false);
+        boolean saved = sp.edit().putBoolean(PreferenceKey.NIGHT_MODE, isNightMode).commit();
+        if (!saved) {
+            return;
+        }
+        // 写成功即信任刚存入的值，不再回读 SP。
+        mNightMode = isNightMode;
         mWebViewTheme = null;
         applyDayNight();
     }

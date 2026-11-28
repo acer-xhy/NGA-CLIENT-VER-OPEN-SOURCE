@@ -102,14 +102,17 @@ class ForumBoardModel {
         saveBookmarkBoard()
     }
 
-    private fun saveBookmarkBoard() {
+    private fun saveBookmarkBoard(): Boolean {
         val context = ContextUtils.getContext()
         val scopeKey = AccountDataScope.currentScopeKey()
-        ForumBoardRepository.writeBookmarkBoard(
+        val saved = ForumBoardRepository.writeBookmarkBoard(
             context, bookmarkBoard.children!!.toList(), scopeKey
         )
-        // 以刚写入的本地文件为唯一来源回读，内存不再保留一份"可能不同"的收藏数据。
-        reloadBookmarkBoard()
+        // 写成功就信任当前内存对象；只有写失败才回读旧文件做回滚。
+        if (!saved) {
+            reloadBookmarkBoard()
+        }
+        return saved
     }
 
     /**
@@ -296,11 +299,8 @@ class ForumBoardModel {
 
     suspend fun loadIncrementalBoardList(): List<BoardEntity> {
         val context = ContextUtils.getContext()
-        // 远端结果先落到 board_list_remote.json，后续一律从本地缓存解析。
-        if (ForumBoardRepository.requestRemoteBoardList(context) == null) {
-            return emptyList()
-        }
-        val forumsListBean = ForumBoardRepository.loadRemoteBoardList(context) ?: return emptyList()
+        // 远端结果写入本地成功后，直接用 request 返回的那份对象，不再回读文件。
+        val forumsListBean = ForumBoardRepository.requestRemoteBoardList(context) ?: return emptyList()
         val addChildList: MutableList<BoardEntity> = mutableListOf()
         forumsListBean.let {
             if (!it.forum_icon_pre.isNullOrEmpty()) {
@@ -344,12 +344,20 @@ class ForumBoardModel {
         saveData()
     }
 
-    private fun saveData() {
-        // 先把合并结果原子写入本地，再整棵从本地回读，保证运行期用的就是持久化数据。
-        ForumBoardRepository.writeLocalBoardList(
+    private fun saveData(): Boolean {
+        // 合并结果写本地；成功就继续用这份内存对象，不再整棵回读。
+        val saved = ForumBoardRepository.writeLocalBoardList(
             ContextUtils.getContext(),
             boardList.filterNot { it.type == BoardEntity.BoardType.BOOKMARK }
         )
+        if (!saved) {
+            // 写失败时回读旧文件，避免界面继续用一份没落盘的新树。
+            reloadBoardListFromLocal()
+        }
+        return saved
+    }
+
+    private fun reloadBoardListFromLocal() {
         val loaded = ForumBoardRepository.loadLocalBoardList(ContextUtils.getContext())
         localBoardList.clear()
         localBoardList.addAll(loaded)

@@ -267,14 +267,11 @@ public class ImageUtils {
     }
 
     public static void recycleImageView(ImageView avatarIV) {
-
-        Drawable drawable = avatarIV.getDrawable();
-        if (drawable instanceof BitmapDrawable) {
-            BitmapDrawable bitmapDrawable = (BitmapDrawable) drawable;
-            Bitmap bitmap = bitmapDrawable.getBitmap();
-            if (bitmap != null)
-                bitmap.recycle();
+        if (avatarIV == null) {
+            return;
         }
+        Glide.with(avatarIV.getContext().getApplicationContext()).clear(avatarIV);
+        avatarIV.setImageDrawable(null);
     }
 
     public static Bitmap toRoundCorner(Bitmap bitmap, float ratio) { // 绝无问题
@@ -297,12 +294,12 @@ public class ImageUtils {
     }
 
     public static void loadRoundCornerAvatar(ImageView imageView, String url, boolean onlyRetrieveFromCache) {
-        Context context = ContextUtils.getContext();
+        Context context = imageView.getContext();
         if (sDefaultAvatar == null) {
             Bitmap defaultAvatar = BitmapFactory.decodeResource(context.getResources(), R.drawable.default_avatar);
             sDefaultAvatar = new BitmapDrawable(context.getResources(), ImageUtils.toRoundCorner(defaultAvatar, 2));
         }
-        Glide.with(ContextUtils.getContext())
+        Glide.with(imageView)
                 .load(url)
                 .placeholder(sDefaultAvatar)
                 .circleCrop()
@@ -321,12 +318,12 @@ public class ImageUtils {
     }
 
     public static void loadAvatar(ImageView imageView, String url) {
-        Context context = ContextUtils.getContext();
+        Context context = imageView.getContext();
         if (sDefaultAvatar == null) {
             Bitmap defaultAvatar = BitmapFactory.decodeResource(context.getResources(), com.client.androidnga.message.R.drawable.default_avatar);
             sDefaultAvatar = new BitmapDrawable(context.getResources(), ImageUtils.toRoundCorner(defaultAvatar, 2));
         }
-        Glide.with(ContextUtils.getContext())
+        Glide.with(imageView)
                 .load(url)
                 .placeholder(sDefaultAvatar)
                 .diskCacheStrategy(DiskCacheStrategy.RESOURCE)

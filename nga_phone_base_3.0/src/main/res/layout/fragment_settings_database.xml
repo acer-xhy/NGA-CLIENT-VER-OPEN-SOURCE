@@ -26,8 +26,20 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="合计为数据库文件（含 WAL）占用；各表数据量是行数与数据字节约值，不含索引和空闲页。浏览帖子也会把楼层写进缓存库，只有删除缓存帖才会真正减少。"
+            android:text="合计为数据库文件（含 WAL）占用；各表数据量是行数与数据字节约值，不含索引和空闲页。帖子正文可在「缓存管理」或下方按钮中清理。"
             android:textAppearance="?android:attr/textAppearanceSmall" />
+
+        <TextView
+            android:id="@+id/btn_clear_posts"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
+            android:text="清理帖子正文缓存"
+            android:textColor="?attr/colorAccent"
+            android:textAppearance="?android:attr/textAppearanceMedium" />
 
         <View
             android:layout_width="match_parent"

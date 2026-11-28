@@ -108,7 +108,7 @@ public class ImageZoomActivity extends BaseActivity {
 
     private void saveBitmap(OnSimpleHttpCallBack<SaveImageTask.DownloadResult> callBack, String... urls) {
         if (mSaveImageTask == null) {
-            mSaveImageTask = new SaveImageTask();
+            mSaveImageTask = new SaveImageTask(this);
         }
         mSaveImageTask.execute(callBack, urls);
     }

@@ -176,8 +176,6 @@ public class TopicListPresenter extends ViewModel implements LifecycleObserver {
             public void onSuccess(String data) {
                 ToastUtils.showToast("删除成功！");
                 mRemovedTopic.postValue(info);
-                // 删除后重新从缓存库读整张列表，界面不继续沿用删除前的内存数据。
-                loadCachePage();
             }
         });
 
