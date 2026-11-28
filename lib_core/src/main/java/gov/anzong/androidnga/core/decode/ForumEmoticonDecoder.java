@@ -170,6 +170,17 @@ public class ForumEmoticonDecoder implements IForumDecoder {
         }
     }
 
+    /**
+     * 给原生 AST 渲染器用：按 `ac:笑哭` 这样的名字取 assets 下的文件名。
+     * 取不到时返回 null，由调用方做文本 fallback。
+     */
+    public static String getEmoticonAsset(String category, String emoticon) {
+        if (category == null || emoticon == null) {
+            return null;
+        }
+        return sEmotionTable.get(category, emoticon);
+    }
+
     // 解析从官方客户端和网页版发布的表情
     @Override
     public String decode(String content) {
