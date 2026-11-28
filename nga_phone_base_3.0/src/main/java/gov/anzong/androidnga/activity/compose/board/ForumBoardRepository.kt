@@ -126,21 +126,32 @@ object ForumBoardRepository {
             type = BoardEntity.BoardType.BOOKMARK
             children = mutableListOf()
         }
-        if (dataFile.exists()) {
-            val boardJson = Files.readFile(dataFile)
-            val boardList: MutableList<BoardEntity> = JSON.parseArray(
-                boardJson, BoardEntity::class.java
-            )
-            bookmarkBoard.children!!.addAll(boardList)
+        if (!dataFile.exists()) {
+            return bookmarkBoard
         }
+        // 旧实现是非原子的整体重写，写到一半被杀会留下半截 JSON。
+        // 这里解析失败不再向外抛（否则启动直接崩），把坏文件改名留证，按空收藏降级。
+        val boardList = runCatching {
+            JSON.parseArray(Files.readFile(dataFile), BoardEntity::class.java)
+        }.getOrNull()
+        if (boardList == null) {
+            LogUtils.e("ForumBoardRepository", "board_bookmark.json 解析失败，已降级为空收藏")
+            runCatching {
+                dataFile.renameTo(
+                    File(context.filesDir, fileName + ".corrupt." + System.currentTimeMillis())
+                )
+            }
+            return bookmarkBoard
+        }
+        bookmarkBoard.children!!.addAll(boardList)
         return bookmarkBoard
     }
 
     fun writeBookmarkBoard(context: Context, boardList: List<BoardEntity>) {
         val boardJson = JSON.toJSONString(boardList)
-        val fileName = BOARD_BOOKMARK_FILE_NAME
-        val dataFile = File(context.filesDir, fileName)
-        Files.writeFile(dataFile, boardJson)
+        val dataFile = File(context.filesDir, BOARD_BOOKMARK_FILE_NAME)
+        // 收藏顺序完全依赖这个数组的行序，写坏一次就等于顺序全丢，必须原子写
+        Files.writeFileAtomic(dataFile, boardJson)
     }
 
 
