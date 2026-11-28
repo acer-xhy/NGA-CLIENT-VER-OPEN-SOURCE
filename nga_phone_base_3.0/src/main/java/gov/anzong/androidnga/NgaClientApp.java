@@ -30,6 +30,7 @@ import gov.anzong.androidnga.common.util.ReflectUtils;
 import gov.anzong.androidnga.db.AppDatabase;
 import gov.anzong.androidnga.db.cache.CacheDatabase;
 import gov.anzong.androidnga.router.NgaRouteTable;
+import gov.anzong.androidnga.account.AccountDataScope;
 import sp.phone.common.UserManagerImpl;
 import sp.phone.common.VersionUpgradeHelper;
 import sp.phone.task.CheckInTask;
@@ -54,6 +55,8 @@ public class NgaClientApp extends Application {
         ContextUtils.setApplication(this);
         initLogger();
         PreferenceUtils.transfer(this);
+        // 冻结老版本本地数据的归属账号，必须早于任何切号动作
+        AccountDataScope.INSTANCE.init();
         checkNewVersion();
         VersionUpgradeHelper.upgrade();
         AppDatabase.init(this);

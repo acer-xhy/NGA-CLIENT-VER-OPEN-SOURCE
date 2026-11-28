@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 
 import gov.anzong.androidnga.R;
+import gov.anzong.androidnga.account.AccountDataScope;
 import gov.anzong.androidnga.base.util.ThreadUtils;
 import gov.anzong.androidnga.db.cache.CacheDatabase;
 import gov.anzong.androidnga.db.cache.CacheTopicEntity;
@@ -71,7 +72,8 @@ public class TopicListAdapter extends BaseAppendableAdapter<ThreadPageInfo, Topi
             return;
         }
         ThreadUtils.postOnSubThread(() -> {
-            List<CacheTopicEntity> topics = CacheDatabase.getInstance().cacheDao().loadTopicsByTids(tids);
+            List<CacheTopicEntity> topics = CacheDatabase.getInstance().cacheDao()
+                    .loadTopicsByTids(AccountDataScope.INSTANCE.currentUid(), tids);
             Map<Integer, CacheTopicEntity> map = new HashMap<>();
             for (CacheTopicEntity topic : topics) {
                 map.put(topic.getTid(), topic);

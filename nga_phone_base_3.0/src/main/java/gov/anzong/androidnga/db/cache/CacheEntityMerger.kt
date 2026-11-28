@@ -13,7 +13,7 @@ import com.alibaba.fastjson2.JSON
 object CacheEntityMerger {
 
     fun mergeTopic(old: CacheTopicEntity?, new: CacheTopicEntity): CacheTopicEntity {
-        if (old == null) {
+        if (old == null || old.uid != new.uid) {
             return new
         }
         return new.copy(
@@ -41,7 +41,7 @@ object CacheEntityMerger {
     }
 
     fun mergePage(old: CachePageEntity?, new: CachePageEntity): CachePageEntity {
-        if (old == null) {
+        if (old == null || old.uid != new.uid) {
             return new
         }
         return new.copy(
@@ -52,7 +52,7 @@ object CacheEntityMerger {
     }
 
     fun mergePost(old: CachePostEntity?, new: CachePostEntity): CachePostEntity {
-        if (old == null) {
+        if (old == null || old.uid != new.uid) {
             return new
         }
         // 云端改过正文：把改动前的那份留到 previousHtml，新正文照常写入

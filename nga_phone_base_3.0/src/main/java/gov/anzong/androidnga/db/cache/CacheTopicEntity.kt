@@ -2,15 +2,19 @@ package gov.anzong.androidnga.db.cache
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
-import androidx.room.PrimaryKey
 
 /**
  * 「我的缓存」的帖子索引，字段对应界面缓存列表里展示的那一条 [com.client.androidnga.core.data.model.ThreadPageInfo]。
  * 只保存描述信息（标题、作者、回复数等），正文在 [CachePostEntity] 里。
+ *
+ * 主键变成 uid + tid：同一个帖子在不同账号下各自有「是否缓存」和阅读进度，
+ * 账号之间互不影响。
  */
-@Entity(tableName = "cache_topic")
+@Entity(tableName = "cache_topic", primaryKeys = ["uid", "tid"])
 data class CacheTopicEntity(
-    @PrimaryKey val tid: Int,
+    /** 数据归属账号，读写时必须和当前活动账号一致 */
+    val uid: String,
+    val tid: Int,
     val subject: String?,
     val author: String?,
     val authorId: Int,

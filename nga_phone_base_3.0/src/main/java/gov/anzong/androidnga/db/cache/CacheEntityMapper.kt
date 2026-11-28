@@ -7,6 +7,7 @@ import com.client.androidnga.core.data.model.ThreadBasicInfo
 import com.client.androidnga.core.data.model.ThreadInfo
 import com.client.androidnga.core.data.model.ThreadPageInfo
 import com.client.androidnga.core.data.model.ThreadPostInfo
+import gov.anzong.androidnga.account.AccountDataScope
 
 /**
  * 界面对象（ThreadPageInfo / ThreadInfo / ThreadPostInfo）与数据库实体之间的转换。
@@ -21,8 +22,14 @@ object CacheEntityMapper {
      * @param isCached  是否用户主动缓存（浏览入库传 false，帖子不会出现在「我的缓存」）
      */
     @JvmOverloads
-    fun toTopicEntity(info: ThreadPageInfo, pageCount: Int, isCached: Boolean = false): CacheTopicEntity {
+    fun toTopicEntity(
+        info: ThreadPageInfo,
+        pageCount: Int,
+        isCached: Boolean = false,
+        uid: String = AccountDataScope.currentUid()
+    ): CacheTopicEntity {
         return CacheTopicEntity(
+            uid = uid,
             tid = info.tid,
             subject = info.subject,
             author = info.author,
@@ -43,8 +50,15 @@ object CacheEntityMapper {
     }
 
     /** 只有 tid 的骨架行，服务端连页信息都没给时兜底 */
-    fun emptyTopic(tid: Int, pageCount: Int, isCached: Boolean): CacheTopicEntity {
+    @JvmOverloads
+    fun emptyTopic(
+        tid: Int,
+        pageCount: Int,
+        isCached: Boolean,
+        uid: String = AccountDataScope.currentUid()
+    ): CacheTopicEntity {
         return CacheTopicEntity(
+            uid = uid,
             tid = tid,
             subject = null,
             author = null,
@@ -83,8 +97,15 @@ object CacheEntityMapper {
         }
     }
 
-    fun toPageEntity(tid: Int, page: Int, threadInfo: ThreadInfo): CachePageEntity {
+    @JvmOverloads
+    fun toPageEntity(
+        tid: Int,
+        page: Int,
+        threadInfo: ThreadInfo,
+        uid: String = AccountDataScope.currentUid()
+    ): CachePageEntity {
         return CachePageEntity(
+            uid = uid,
             tid = tid,
             page = page,
             totalRows = threadInfo.totalRows,
@@ -93,9 +114,16 @@ object CacheEntityMapper {
         )
     }
 
-    fun toPostEntities(tid: Int, page: Int, posts: List<ThreadPostInfo>): List<CachePostEntity> {
+    @JvmOverloads
+    fun toPostEntities(
+        tid: Int,
+        page: Int,
+        posts: List<ThreadPostInfo>,
+        uid: String = AccountDataScope.currentUid()
+    ): List<CachePostEntity> {
         return posts.map { post ->
             CachePostEntity(
+                uid = uid,
                 pid = post.pid,
                 tid = if (post.tid != 0) post.tid else tid,
                 page = page,

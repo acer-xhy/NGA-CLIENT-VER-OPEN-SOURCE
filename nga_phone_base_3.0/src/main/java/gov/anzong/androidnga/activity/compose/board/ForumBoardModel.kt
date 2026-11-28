@@ -1,6 +1,7 @@
 package gov.anzong.androidnga.activity.compose.board
 
 import com.alibaba.fastjson2.JSON
+import gov.anzong.androidnga.account.AccountDataScope
 import gov.anzong.androidnga.base.util.ContextUtils
 import gov.anzong.androidnga.base.util.PreferenceUtils
 import gov.anzong.androidnga.base.utils.ThreadProvider
@@ -69,6 +70,10 @@ class ForumBoardModel {
     }
 
     private fun transferBookmarkBoards() {
+        // 旧版全局收藏只归给启动时的活动账号，不能顺手灌进新登录的小号
+        if (!AccountDataScope.isLegacyAccount()) {
+            return
+        }
         if (!bookmarkBoard.children.isNullOrEmpty()) {
             return
         }
@@ -92,11 +97,26 @@ class ForumBoardModel {
     }
 
     private fun saveBookmarkBoard() {
+        val scopeKey = AccountDataScope.currentScopeKey()
         ThreadProvider.runOnSingleThread {
             ForumBoardRepository.writeBookmarkBoard(
-                ContextUtils.getContext(), bookmarkBoard.children!!.toList()
+                ContextUtils.getContext(), bookmarkBoard.children!!.toList(), scopeKey
             )
         }
+    }
+
+    /**
+     * 切号后重新加载当前账号的收藏。
+     * 收藏对象本身被 boardList 引用，不能重建，只能原地换 children。
+     */
+    fun reloadBookmarkBoard() {
+        val loaded = ForumBoardRepository.loadBookmarkBoardList(ContextUtils.getContext())
+        val children = bookmarkBoard.children ?: mutableListOf()
+        if (bookmarkBoard.children == null) {
+            bookmarkBoard.children = children
+        }
+        children.clear()
+        children.addAll(loaded.children ?: emptyList())
     }
 
     fun loadBoardData(): MutableList<BoardEntity> {

@@ -34,6 +34,7 @@ import gov.anzong.androidnga.R;
 import gov.anzong.androidnga.Utils;
 import gov.anzong.androidnga.activity.AuthorOnlyActivity;
 import gov.anzong.androidnga.activity.fragment.ForumWebFragment;
+import gov.anzong.androidnga.account.AccountDataScope;
 import gov.anzong.androidnga.base.util.ShareUtils;
 import gov.anzong.androidnga.base.util.ThreadUtils;
 import gov.anzong.androidnga.base.util.ToastUtils;
@@ -205,7 +206,8 @@ public class ArticleTabFragment extends BaseRxFragment {
         }
         final int tid = mRequestParam.tid;
         ThreadUtils.postOnSubThread(() -> {
-            CacheTopicEntity topic = CacheDatabase.getInstance().cacheDao().loadTopic(tid);
+            CacheTopicEntity topic = CacheDatabase.getInstance().cacheDao()
+                    .loadTopic(AccountDataScope.INSTANCE.currentUid(), tid);
             if (topic == null || topic.getReadPage() <= 0) {
                 return;
             }

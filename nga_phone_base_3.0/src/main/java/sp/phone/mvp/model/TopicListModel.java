@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import gov.anzong.androidnga.account.AccountDataScope;
 import gov.anzong.androidnga.base.util.ThreadUtils;
 import gov.anzong.androidnga.db.cache.CacheDatabase;
 import gov.anzong.androidnga.db.cache.CacheEntityMapper;
@@ -61,7 +62,8 @@ public class TopicListModel extends BaseModel implements TopicListContract.Model
     public void loadCache(OnHttpCallBack<TopicListInfo> callBack) {
         Observable.create((ObservableOnSubscribe<TopicListInfo>) emitter -> {
             TopicListInfo listInfo = new TopicListInfo();
-            List<CacheTopicEntity> topics = CacheDatabase.getInstance().cacheDao().loadTopics();
+            List<CacheTopicEntity> topics = CacheDatabase.getInstance().cacheDao()
+                    .loadTopics(AccountDataScope.INSTANCE.currentUid());
             for (CacheTopicEntity topic : topics) {
                 listInfo.addThreadPage(CacheEntityMapper.INSTANCE.toPageInfo(topic));
             }
@@ -175,7 +177,8 @@ public class TopicListModel extends BaseModel implements TopicListContract.Model
     public void removeCacheTopic(ThreadPageInfo info, OnHttpCallBack<String> callBack) {
         ThreadUtils.postOnSubThread(() -> {
             try {
-                CacheDatabase.getInstance().cacheDao().removeTopic(info.getTid());
+                CacheDatabase.getInstance().cacheDao()
+                        .removeTopic(AccountDataScope.INSTANCE.currentUid(), info.getTid());
                 callBack.onSuccess(null);
             } catch (Throwable e) {
                 e.printStackTrace();

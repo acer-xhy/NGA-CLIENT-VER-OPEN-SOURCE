@@ -6,37 +6,43 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 
+/**
+ * 缓存库的读写入口。
+ *
+ * 所有查询都必须带 uid。账号隔离后同一个 tid 在不同账号下各有一份缓存索引、
+ * 页元信息和楼层正文，任何不带 uid 的读写都会串号。
+ */
 @Dao
 interface CacheDao {
 
     /**
-     * 缓存列表：只取用户主动缓存的帖子（浏览过的帖子也会入库，但 isCached 为 false，不进列表）。
+     * 缓存列表：只取当前账号主动缓存的帖子（浏览过的帖子也会入库，但 isCached 为 false，不进列表）。
      * 最近缓存的排前面。
      */
-    @Query("SELECT * FROM cache_topic WHERE isCached = 1 ORDER BY updatedAt DESC")
-    fun loadTopics(): List<CacheTopicEntity>
+    @Query("SELECT * FROM cache_topic WHERE uid = :uid AND isCached = 1 ORDER BY updatedAt DESC")
+    fun loadTopics(uid: String): List<CacheTopicEntity>
 
-    @Query("SELECT * FROM cache_topic WHERE tid = :tid")
-    fun loadTopic(tid: Int): CacheTopicEntity?
+    @Query("SELECT * FROM cache_topic WHERE uid = :uid AND tid = :tid")
+    fun loadTopic(uid: String, tid: Int): CacheTopicEntity?
 
     /** 列表页批量取阅读进度，一次查完，避免逐条查库 */
-    @Query("SELECT * FROM cache_topic WHERE tid IN (:tids)")
-    fun loadTopicsByTids(tids: List<Int>): List<CacheTopicEntity>
+    @Query("SELECT * FROM cache_topic WHERE uid = :uid AND tid IN (:tids)")
+    fun loadTopicsByTids(uid: String, tids: List<Int>): List<CacheTopicEntity>
 
     /** 某帖已缓存的整帖页，按页码升序，天然是数字序 */
-    @Query("SELECT * FROM cache_page WHERE tid = :tid ORDER BY page ASC")
-    fun loadPages(tid: Int): List<CachePageEntity>
+    @Query("SELECT * FROM cache_page WHERE uid = :uid AND tid = :tid ORDER BY page ASC")
+    fun loadPages(uid: String, tid: Int): List<CachePageEntity>
 
     /** 整帖第 N 页 */
-    @Query("SELECT * FROM cache_page WHERE tid = :tid AND page = :page")
-    fun loadPage(tid: Int, page: Int): CachePageEntity?
+    @Query("SELECT * FROM cache_page WHERE uid = :uid AND tid = :tid AND page = :page")
+    fun loadPage(uid: String, tid: Int, page: Int): CachePageEntity?
 
-    @Query("SELECT * FROM cache_post WHERE tid = :tid AND page = :page ORDER BY lou ASC")
-    fun loadPosts(tid: Int, page: Int): List<CachePostEntity>
+    @Query("SELECT * FROM cache_post WHERE uid = :uid AND tid = :tid AND page = :page ORDER BY lou ASC")
+    fun loadPosts(uid: String, tid: Int, page: Int): List<CachePostEntity>
 
     /** 按 pid 批量取已有楼层，用于「只增不减」的字段合并 */
-    @Query("SELECT * FROM cache_post WHERE pid IN (:pids)")
-    fun loadPostsByPid(pids: List<Int>): List<CachePostEntity>
+    @Query("SELECT * FROM cache_post WHERE uid = :uid AND pid IN (:pids)")
+    fun loadPostsByPid(uid: String, pids: List<Int>): List<CachePostEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun upsertTopic(topic: CacheTopicEntity)
@@ -47,17 +53,20 @@ interface CacheDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun upsertPosts(posts: List<CachePostEntity>)
 
-    @Query("DELETE FROM cache_post WHERE tid = :tid")
-    fun deletePostsByTopic(tid: Int)
+    @Query("DELETE FROM cache_post WHERE uid = :uid AND tid = :tid")
+    fun deletePostsByTopic(uid: String, tid: Int)
 
-    @Query("DELETE FROM cache_page WHERE tid = :tid")
-    fun deletePagesByTopic(tid: Int)
+    @Query("DELETE FROM cache_page WHERE uid = :uid AND tid = :tid")
+    fun deletePagesByTopic(uid: String, tid: Int)
 
-    @Query("DELETE FROM cache_topic WHERE tid = :tid")
-    fun deleteTopic(tid: Int)
+    @Query("DELETE FROM cache_topic WHERE uid = :uid AND tid = :tid")
+    fun deleteTopic(uid: String, tid: Int)
 
     /**
      * 写入一页：三张表在同一事务里完成。
+     *
+     * 账号由 topic/page/posts 自带的 uid 决定，调用方要在同一账号下构造这三个对象；
+     * 事务内部不会再去读「当前活动账号」，避免写一半时被切号改掉归属。
      *
      * 关键约定是「只增不减」：
      * - 楼层行永远不删，正文/图片也只会被新值或旧值兜住，不会被空值冲掉；
@@ -79,14 +88,15 @@ interface CacheDao {
         posts: List<CachePostEntity>,
         markDeleted: Boolean = true
     ) {
-        upsertTopic(CacheEntityMerger.mergeTopic(loadTopic(topic.tid), topic))
-        upsertPages(listOf(CacheEntityMerger.mergePage(loadPage(page.tid, page.page), page)))
+        val uid = topic.uid
+        upsertTopic(CacheEntityMerger.mergeTopic(loadTopic(uid, topic.tid), topic))
+        upsertPages(listOf(CacheEntityMerger.mergePage(loadPage(uid, page.tid, page.page), page)))
         if (posts.isNotEmpty()) {
-            val oldPosts = loadPostsByPid(posts.map { it.pid }).associateBy { it.pid }
+            val oldPosts = loadPostsByPid(uid, posts.map { it.pid }).associateBy { it.pid }
             upsertPosts(posts.map { CacheEntityMerger.mergePost(oldPosts[it.pid], it) })
             if (markDeleted) {
                 // 先 upsert 再比对：本次写入的 pid 已在列表里，NOT IN 只会命中「此前入库、本次缺席」的旧行
-                markMissingDeleted(page.tid, page.page, posts.map { it.pid })
+                markMissingDeleted(uid, page.tid, page.page, posts.map { it.pid })
             }
         }
     }
@@ -94,11 +104,14 @@ interface CacheDao {
     /**
      * 把「已经入库、但这一次完整整页请求里没再出现」的楼层标成「云端已删除」。
      *
-     * 只作用于库里已有的行：新插入的楼层 pid 必在 :pids 里，不会被命中；
+     * 只作用于当前账号、库里已有的行：新插入的楼层 pid 必在 :pids 里，不会被命中；
      * 不删行、不清正文，界面继续展示历史内容并加标注。
      */
-    @Query("UPDATE cache_post SET remoteDeleted = 1 WHERE tid = :tid AND page = :page AND pid NOT IN (:pids)")
-    fun markMissingDeleted(tid: Int, page: Int, pids: List<Int>)
+    @Query(
+        "UPDATE cache_post SET remoteDeleted = 1 " +
+                "WHERE uid = :uid AND tid = :tid AND page = :page AND pid NOT IN (:pids)"
+    )
+    fun markMissingDeleted(uid: String, tid: Int, page: Int, pids: List<Int>)
 
     /**
      * 末页追加：已存在的 pid 一律跳过，不更新正文，只把新楼层写进去。
@@ -106,22 +119,23 @@ interface CacheDao {
      */
     @Transaction
     fun appendPagePosts(topic: CacheTopicEntity, page: CachePageEntity, posts: List<CachePostEntity>) {
-        val existingPids = loadPosts(page.tid, page.page).map { it.pid }.toSet()
+        val uid = topic.uid
+        val existingPids = loadPosts(uid, page.tid, page.page).map { it.pid }.toSet()
         val fresh = posts.filter { it.pid !in existingPids }
-        upsertTopic(CacheEntityMerger.mergeTopic(loadTopic(topic.tid), topic))
-        upsertPages(listOf(CacheEntityMerger.mergePage(loadPage(page.tid, page.page), page)))
+        upsertTopic(CacheEntityMerger.mergeTopic(loadTopic(uid, topic.tid), topic))
+        upsertPages(listOf(CacheEntityMerger.mergePage(loadPage(uid, page.tid, page.page), page)))
         if (fresh.isNotEmpty()) {
             upsertPosts(fresh)
         }
     }
 
     /** 缓存结束后按实际页数覆盖 pageCount（merge 规则是取较大值，这里需要真实值） */
-    @Query("UPDATE cache_topic SET pageCount = :count WHERE tid = :tid")
-    fun updatePageCount(tid: Int, count: Int)
+    @Query("UPDATE cache_topic SET pageCount = :count WHERE uid = :uid AND tid = :tid")
+    fun updatePageCount(uid: String, tid: Int, count: Int)
 
     /** 用户手动缓存某帖时，把浏览留存的行升级为「我的缓存」 */
-    @Query("UPDATE cache_topic SET isCached = 1 WHERE tid = :tid")
-    fun markCached(tid: Int)
+    @Query("UPDATE cache_topic SET isCached = 1 WHERE uid = :uid AND tid = :tid")
+    fun markCached(uid: String, tid: Int)
 
     /**
      * 阅读进度写库。只更新这几列，不动标题、正文索引等数据；
@@ -130,9 +144,10 @@ interface CacheDao {
     @Query(
         "UPDATE cache_topic SET readPage = :page, readIndex = :index, readFloor = :floor, " +
                 "readRows = MAX(readRows, :rows), readAt = :time, " +
-                "subject = COALESCE(subject, :subject) WHERE tid = :tid"
+                "subject = COALESCE(subject, :subject) WHERE uid = :uid AND tid = :tid"
     )
     fun updateReadProgress(
+        uid: String,
         tid: Int,
         page: Int,
         index: Int,
@@ -145,11 +160,13 @@ interface CacheDao {
     /** 进度先于帖子数据落库时的骨架行（不覆盖已存在的行） */
     @Query(
         "INSERT OR IGNORE INTO cache_topic " +
-                "(tid, subject, authorId, fid, replies, postDate, type, position, pageCount, updatedAt, " +
+                "(uid, tid, subject, authorId, fid, replies, postDate, type, position, pageCount, updatedAt, " +
                 "isCached, readPage, readIndex, readFloor, readRows, readAt) " +
-                "VALUES (:tid, :subject, 0, 0, 0, 0, 0, 0, 0, :time, 0, :page, :index, :floor, :rows, :time)"
+                "VALUES (:uid, :tid, :subject, 0, 0, 0, 0, 0, 0, 0, :time, " +
+                "0, :page, :index, :floor, :rows, :time)"
     )
     fun insertProgressRow(
+        uid: String,
         tid: Int,
         subject: String?,
         page: Int,
@@ -162,6 +179,7 @@ interface CacheDao {
     /** 保存阅读进度：行不存在时先补一行骨架，再更新 */
     @Transaction
     fun saveReadProgress(
+        uid: String,
         tid: Int,
         page: Int,
         index: Int,
@@ -173,15 +191,15 @@ interface CacheDao {
         if (tid == 0 || page <= 0) {
             return
         }
-        insertProgressRow(tid, subject, page, index, floor, rows, time)
-        updateReadProgress(tid, page, index, floor, rows, subject, time)
+        insertProgressRow(uid, tid, subject, page, index, floor, rows, time)
+        updateReadProgress(uid, tid, page, index, floor, rows, subject, time)
     }
 
-    /** 删除整个帖子的缓存（含浏览留存与阅读进度） */
+    /** 删除整个帖子的缓存（含浏览留存与阅读进度），只删当前账号那一份 */
     @Transaction
-    fun removeTopic(tid: Int) {
-        deletePostsByTopic(tid)
-        deletePagesByTopic(tid)
-        deleteTopic(tid)
+    fun removeTopic(uid: String, tid: Int) {
+        deletePostsByTopic(uid, tid)
+        deletePagesByTopic(uid, tid)
+        deleteTopic(uid, tid)
     }
 }

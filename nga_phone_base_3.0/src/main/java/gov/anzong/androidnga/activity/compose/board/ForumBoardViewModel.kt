@@ -3,12 +3,14 @@ package gov.anzong.androidnga.activity.compose.board
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.justwent.androidnga.bu.UserManager
 import gov.anzong.androidnga.arouter.ARouterConstants
 import gov.anzong.androidnga.base.util.PreferenceUtils
 import gov.anzong.androidnga.base.util.ToastUtils
 import gov.anzong.androidnga.core.board.data.BoardEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import sp.phone.param.ParamKey
 import sp.phone.util.ARouterUtils
@@ -27,6 +29,14 @@ object ForumBoardViewModel : ViewModel() {
     init {
         boardLiveData.postValue(forumBoardModel.loadBoardData())
         bookmarkSizeLiveData.postValue(forumBoardModel.bookmarkBoard.children?.size ?: 0)
+        // 切号后收藏要立刻换成当前账号那份，不能继续显示上一个账号的列表
+        viewModelScope.launch {
+            UserManager.activeAccountIndexState.drop(1).collect {
+                forumBoardModel.reloadBookmarkBoard()
+                bookmarkSizeLiveData.value = forumBoardModel.bookmarkBoard.children?.size ?: 0
+                boardLiveData.value = forumBoardModel.loadBoardData()
+            }
+        }
     }
 
     fun getBoardData(index: Int = 0): BoardEntity? {

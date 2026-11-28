@@ -1,6 +1,7 @@
 package gov.anzong.androidnga.activity.compose
 
 import com.alibaba.fastjson2.JSON
+import gov.anzong.androidnga.account.AccountDataScope
 import gov.anzong.androidnga.activity.compose.SearchViewModel.Companion.SEARCH_MODE_BOARD
 import gov.anzong.androidnga.activity.compose.SearchViewModel.Companion.SEARCH_MODE_TOPIC
 import gov.anzong.androidnga.activity.compose.SearchViewModel.Companion.SEARCH_MODE_USER
@@ -11,51 +12,46 @@ import java.util.LinkedList
 class SearchModel {
 
     private val topiKeyList: LinkedList<String>
-        get() {
-            val localKeyList = JSON.parseArray(
-                PreferenceUtils.getData(getPreferenceKey(SEARCH_MODE_TOPIC), ""),
-                String::class.java
-            ) ?: emptyList()
-            return if (localKeyList.size > SEARCH_KEY_MAX_COUNT) {
-                LinkedList(localKeyList.subList(0, SEARCH_KEY_MAX_COUNT))
-            } else {
-                LinkedList(localKeyList)
-            }
-        }
+        get() = readHistory(SEARCH_MODE_TOPIC)
 
     private val boardKeyList: LinkedList<String>
-        get() {
-            val localKeyList = JSON.parseArray(
-                PreferenceUtils.getData(getPreferenceKey(SEARCH_MODE_BOARD), ""),
-                String::class.java
-            ) ?: emptyList()
-            return if (localKeyList.size > SEARCH_KEY_MAX_COUNT) {
-                LinkedList(localKeyList.subList(0, SEARCH_KEY_MAX_COUNT))
-            } else {
-                LinkedList(localKeyList)
-            }
-        }
+        get() = readHistory(SEARCH_MODE_BOARD)
 
     private val userKeyList: LinkedList<String>
-        get() {
-            val localKeyList = JSON.parseArray(
-                PreferenceUtils.getData(getPreferenceKey(SEARCH_MODE_USER), ""),
-                String::class.java
-            ) ?: emptyList()
-            return if (localKeyList.size > SEARCH_KEY_MAX_COUNT) {
-                LinkedList(localKeyList.subList(0, SEARCH_KEY_MAX_COUNT))
-            } else {
-                LinkedList(localKeyList)
-            }
-        }
+        get() = readHistory(SEARCH_MODE_USER)
 
-    private fun getPreferenceKey(searchMode: Int): String {
+    private fun readHistory(searchMode: Int): LinkedList<String> {
+        val baseKey = basePreferenceKey(searchMode)
+        if (baseKey.isEmpty()) {
+            return LinkedList()
+        }
+        AccountDataScope.migrateLegacyStringKey(baseKey, getPreferenceKey(searchMode))
+        val localKeyList = runCatching {
+            JSON.parseArray(
+                PreferenceUtils.getData(getPreferenceKey(searchMode), ""),
+                String::class.java
+            )
+        }.getOrNull() ?: emptyList()
+        return if (localKeyList.size > SEARCH_KEY_MAX_COUNT) {
+            LinkedList(localKeyList.subList(0, SEARCH_KEY_MAX_COUNT))
+        } else {
+            LinkedList(localKeyList)
+        }
+    }
+
+    private fun basePreferenceKey(searchMode: Int): String {
         return when (searchMode) {
             SEARCH_MODE_USER -> PreferenceKey.KEY_SEARCH_HISTORY_USER
             SEARCH_MODE_TOPIC -> PreferenceKey.KEY_SEARCH_HISTORY_TOPIC
             SEARCH_MODE_BOARD -> PreferenceKey.KEY_SEARCH_HISTORY_BOARD
             else -> ""
         }
+    }
+
+    /** 每个账号一份搜索历史，切号后读到的是当前账号自己的词 */
+    private fun getPreferenceKey(searchMode: Int): String {
+        val baseKey = basePreferenceKey(searchMode)
+        return if (baseKey.isEmpty()) "" else AccountDataScope.scopedKey(baseKey)
     }
 
     private fun getHistoryKeyList(searchMode: Int): MutableList<String> {

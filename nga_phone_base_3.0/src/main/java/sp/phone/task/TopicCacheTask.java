@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import gov.anzong.androidnga.account.AccountDataScope;
 import gov.anzong.androidnga.db.cache.CacheDao;
 import gov.anzong.androidnga.db.cache.CacheDatabase;
 import gov.anzong.androidnga.db.cache.CacheEntityMapper;
@@ -77,6 +78,9 @@ public class TopicCacheTask {
 
     private final int mTid;
 
+    /** 任务启动时的账号；缓存过程中切号也不会把内容写到新账号 */
+    private final String mUid;
+
     private final Handler mMainHandler = new Handler(Looper.getMainLooper());
 
     private volatile Listener mListener;
@@ -85,6 +89,7 @@ public class TopicCacheTask {
 
     private TopicCacheTask(int tid, Listener listener) {
         mTid = tid;
+        mUid = AccountDataScope.INSTANCE.currentUid();
         mListener = listener;
     }
 
@@ -115,7 +120,7 @@ public class TopicCacheTask {
             CacheDao dao = CacheDatabase.getInstance().cacheDao();
             ArticleListModel model = new ArticleListModel();
 
-            List<CachePageEntity> cached = dao.loadPages(mTid);
+            List<CachePageEntity> cached = dao.loadPages(mUid, mTid);
             cachedPages = cached.size();
 
             int maxCached = 0;
@@ -124,7 +129,7 @@ public class TopicCacheTask {
             for (CachePageEntity item : cached) {
                 maxCached = Math.max(maxCached, item.getPage());
                 totalRows = Math.max(totalRows, item.getTotalRows());
-                pageSize = Math.max(pageSize, dao.loadPosts(mTid, item.getPage()).size());
+                pageSize = Math.max(pageSize, dao.loadPosts(mUid, mTid, item.getPage()).size());
             }
             if (pageSize < DEFAULT_PAGE_SIZE) {
                 // 只缓存过末页时，页内楼层数会明显偏小，不能拿它推算总页数
@@ -213,8 +218,8 @@ public class TopicCacheTask {
                 finish(true, cachedPages, "已取消，已缓存的内容保留");
                 return;
             }
-            int realPages = dao.loadPages(mTid).size();
-            dao.updatePageCount(mTid, realPages);
+            int realPages = dao.loadPages(mUid, mTid).size();
+            dao.updatePageCount(mUid, mTid, realPages);
             finish(false, realPages, "缓存完成，共 " + realPages + " 页");
         } catch (Throwable e) {
             e.printStackTrace();
@@ -276,17 +281,17 @@ public class TopicCacheTask {
 
     /** 未缓存页：完整写入，同 pid 按合并规则保留更完整的那份 */
     private void saveFull(CacheDao dao, int page, ThreadInfo info) {
-        int pageCount = dao.loadPages(mTid).size() + 1;
+        int pageCount = dao.loadPages(mUid, mTid).size() + 1;
         CacheTopicEntity topic = buildTopic(dao, pageCount, info);
-        CachePageEntity pageEntity = CacheEntityMapper.INSTANCE.toPageEntity(mTid, page, info);
+        CachePageEntity pageEntity = CacheEntityMapper.INSTANCE.toPageEntity(mTid, page, info, mUid);
         dao.savePage(topic, pageEntity, mapPosts(page, info), false);
     }
 
     /** 已缓存的末页：只追加新 pid，旧楼正文保持首次缓存时的样子 */
     private void appendLast(CacheDao dao, int page, ThreadInfo info) {
-        int pageCount = Math.max(dao.loadPages(mTid).size(), 1);
+        int pageCount = Math.max(dao.loadPages(mUid, mTid).size(), 1);
         CacheTopicEntity topic = buildTopic(dao, pageCount, info);
-        CachePageEntity pageEntity = CacheEntityMapper.INSTANCE.toPageEntity(mTid, page, info);
+        CachePageEntity pageEntity = CacheEntityMapper.INSTANCE.toPageEntity(mTid, page, info, mUid);
         dao.appendPagePosts(topic, pageEntity, mapPosts(page, info));
     }
 
@@ -299,21 +304,21 @@ public class TopicCacheTask {
         if (posts == null) {
             posts = java.util.Collections.emptyList();
         }
-        return CacheEntityMapper.INSTANCE.toPostEntities(mTid, page, posts);
+        return CacheEntityMapper.INSTANCE.toPostEntities(mTid, page, posts, mUid);
     }
 
     private CacheTopicEntity buildTopic(CacheDao dao, int pageCount, ThreadInfo info) {
         ThreadPageInfo pageInfo = info.pageInfo;
         if (pageInfo == null) {
-            CacheTopicEntity old = dao.loadTopic(mTid);
+            CacheTopicEntity old = dao.loadTopic(mUid, mTid);
             if (old != null) {
                 pageInfo = CacheEntityMapper.INSTANCE.toPageInfo(old);
             }
         }
         if (pageInfo != null) {
-            return CacheEntityMapper.INSTANCE.toTopicEntity(pageInfo, pageCount, true);
+            return CacheEntityMapper.INSTANCE.toTopicEntity(pageInfo, pageCount, true, mUid);
         }
-        return CacheEntityMapper.INSTANCE.emptyTopic(mTid, pageCount, true);
+        return CacheEntityMapper.INSTANCE.emptyTopic(mTid, pageCount, true, mUid);
     }
 
     private int ceilPages(int totalRows, int pageSize) {

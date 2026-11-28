@@ -2,7 +2,6 @@ package gov.anzong.androidnga.db.cache
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
-import androidx.room.PrimaryKey
 
 /**
  * 楼层，对应界面渲染用的 [com.client.androidnga.core.data.model.ThreadPostInfo]。
@@ -10,10 +9,14 @@ import androidx.room.PrimaryKey
  * 图片一律只存 URL：正文 [formatHtml] 里的 `<img src>` 本身就是地址，
  * 头像 [avatarUrl]、楼层图 [imageUrlListJson]、附件 [attachInfoJson] 也全是地址字符串，
  * 不落任何图片二进制，缓存体积只跟文字量有关。
+ *
+ * 主键是 uid + pid：同一楼层的正文按账号各存一份，删一个账号的缓存不会动到另一个账号。
  */
-@Entity(tableName = "cache_post")
+@Entity(tableName = "cache_post", primaryKeys = ["uid", "pid"])
 data class CachePostEntity(
-    @PrimaryKey val pid: Int,
+    /** 数据归属账号 */
+    val uid: String,
+    val pid: Int,
     val tid: Int,
     val page: Int,
     val fid: Int,

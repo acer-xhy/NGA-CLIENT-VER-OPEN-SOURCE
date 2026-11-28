@@ -1,6 +1,7 @@
 package gov.anzong.androidnga.db.cache
 
 import com.client.androidnga.core.data.model.ThreadInfo
+import gov.anzong.androidnga.account.AccountDataScope
 import sp.phone.param.ArticleListParam
 
 /**
@@ -51,10 +52,12 @@ object ArticleBrowseStore {
         // 只有拿到「完整整页」才做删除比对：中间页应有 20 条，末页不满 20 条也算完整；
         // 返回条数偏少的中间页（截断/半页）只入库，不标任何旧楼为已删除。
         val fullPage = posts.size >= PAGE_SIZE || (pageCount > 0 && page >= pageCount)
+        // 一次落库固定一个 uid：写库过程中切号也不会把这一页写到另一个账号
+        val uid = AccountDataScope.currentUid()
         CacheDatabase.getInstance().cacheDao().savePage(
-            CacheEntityMapper.toTopicEntity(pageInfo, pageCount),
-            CacheEntityMapper.toPageEntity(tid, page, data),
-            CacheEntityMapper.toPostEntities(tid, page, posts),
+            CacheEntityMapper.toTopicEntity(pageInfo, pageCount, uid = uid),
+            CacheEntityMapper.toPageEntity(tid, page, data, uid),
+            CacheEntityMapper.toPostEntities(tid, page, posts, uid),
             fullPage
         )
         return true
@@ -66,13 +69,14 @@ object ArticleBrowseStore {
             return null
         }
         return runCatching {
+            val uid = AccountDataScope.currentUid()
             val dao = CacheDatabase.getInstance().cacheDao()
-            val pageEntity = dao.loadPage(tid, page) ?: return@runCatching null
-            val posts = dao.loadPosts(tid, page)
+            val pageEntity = dao.loadPage(uid, tid, page) ?: return@runCatching null
+            val posts = dao.loadPosts(uid, tid, page)
             if (posts.isEmpty()) {
                 return@runCatching null
             }
-            CacheEntityMapper.toThreadInfo(dao.loadTopic(tid), pageEntity, posts)
+            CacheEntityMapper.toThreadInfo(dao.loadTopic(uid, tid), pageEntity, posts)
         }.getOrNull()
     }
 
@@ -81,6 +85,7 @@ object ArticleBrowseStore {
         if (tid == 0) {
             return
         }
-        runCatching { CacheDatabase.getInstance().cacheDao().markCached(tid) }
+        val uid = AccountDataScope.currentUid()
+        runCatching { CacheDatabase.getInstance().cacheDao().markCached(uid, tid) }
     }
 }

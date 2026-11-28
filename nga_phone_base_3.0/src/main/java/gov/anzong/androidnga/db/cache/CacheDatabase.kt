@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import gov.anzong.androidnga.account.AccountDataScope
 
 /**
  * 本地帖子库。和账号库（lib_bu_account 的 AppDatabase）分开：
@@ -18,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  */
 @Database(
     entities = [CacheTopicEntity::class, CachePageEntity::class, CachePostEntity::class],
-    version = 4,
+    version = 5,
     exportSchema = true
 )
 abstract class CacheDatabase : RoomDatabase() {
@@ -71,6 +72,94 @@ abstract class CacheDatabase : RoomDatabase() {
         }
 
         /**
+         * 4→5：缓存库按账号隔离。
+         *
+         * 三张表都要改主键，SQLite 不支持 ALTER 主键，只能重建表再搬数据。
+         * 老数据没有 uid，统一归到「升级那一刻的活动账号」；之后新账号从空库开始。
+         * 这一步只跑一次，之后各账号的读写都靠 DAO 里的 uid 条件隔离。
+         */
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val legacyUid = AccountDataScope.legacyUid().replace("'", "''")
+
+                // cache_topic
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `cache_topic_new` (" +
+                            "`uid` TEXT NOT NULL, `tid` INTEGER NOT NULL, `subject` TEXT, `author` TEXT, " +
+                            "`authorId` INTEGER NOT NULL, `fid` INTEGER NOT NULL, `replies` INTEGER NOT NULL, " +
+                            "`lastPoster` TEXT, `postDate` INTEGER NOT NULL, `board` TEXT, `titleFont` TEXT, " +
+                            "`type` INTEGER NOT NULL, `topicMisc` TEXT, `position` INTEGER NOT NULL, " +
+                            "`pageCount` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, " +
+                            "`isCached` INTEGER NOT NULL DEFAULT 0, `readPage` INTEGER NOT NULL DEFAULT 0, " +
+                            "`readIndex` INTEGER NOT NULL DEFAULT 0, `readFloor` INTEGER NOT NULL DEFAULT 0, " +
+                            "`readRows` INTEGER NOT NULL DEFAULT 0, `readAt` INTEGER NOT NULL DEFAULT 0, " +
+                            "PRIMARY KEY(`uid`, `tid`))"
+                )
+                db.execSQL(
+                    "INSERT INTO `cache_topic_new` (" +
+                            "`uid`, `tid`, `subject`, `author`, `authorId`, `fid`, `replies`, `lastPoster`, " +
+                            "`postDate`, `board`, `titleFont`, `type`, `topicMisc`, `position`, `pageCount`, " +
+                            "`updatedAt`, `isCached`, `readPage`, `readIndex`, `readFloor`, `readRows`, `readAt`) " +
+                            "SELECT '$legacyUid', `tid`, `subject`, `author`, `authorId`, `fid`, `replies`, " +
+                            "`lastPoster`, `postDate`, `board`, `titleFont`, `type`, `topicMisc`, `position`, " +
+                            "`pageCount`, `updatedAt`, `isCached`, `readPage`, `readIndex`, `readFloor`, " +
+                            "`readRows`, `readAt` FROM `cache_topic`"
+                )
+                db.execSQL("DROP TABLE `cache_topic`")
+                db.execSQL("ALTER TABLE `cache_topic_new` RENAME TO `cache_topic`")
+
+                // cache_page
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `cache_page_new` (" +
+                            "`uid` TEXT NOT NULL, `tid` INTEGER NOT NULL, `page` INTEGER NOT NULL, " +
+                            "`totalRows` INTEGER NOT NULL, `attachHost` TEXT, `cachedAt` INTEGER NOT NULL, " +
+                            "PRIMARY KEY(`uid`, `tid`, `page`))"
+                )
+                db.execSQL(
+                    "INSERT INTO `cache_page_new` " +
+                            "(`uid`, `tid`, `page`, `totalRows`, `attachHost`, `cachedAt`) " +
+                            "SELECT '$legacyUid', `tid`, `page`, `totalRows`, `attachHost`, `cachedAt` " +
+                            "FROM `cache_page`"
+                )
+                db.execSQL("DROP TABLE `cache_page`")
+                db.execSQL("ALTER TABLE `cache_page_new` RENAME TO `cache_page`")
+
+                // cache_post
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `cache_post_new` (" +
+                            "`uid` TEXT NOT NULL, `pid` INTEGER NOT NULL, `tid` INTEGER NOT NULL, " +
+                            "`page` INTEGER NOT NULL, `fid` INTEGER NOT NULL, `author` TEXT, " +
+                            "`authorId` INTEGER NOT NULL, `lou` INTEGER NOT NULL, `subject` TEXT, `vote` TEXT, " +
+                            "`score` INTEGER NOT NULL, `postDate` TEXT, `signature` TEXT, `alterInfo` TEXT, " +
+                            "`formatHtml` TEXT, `rawContent` TEXT, `clientModel` TEXT, `isBlocked` INTEGER NOT NULL, " +
+                            "`isAnonymous` INTEGER NOT NULL, `isMuted` INTEGER NOT NULL, `muteTime` TEXT, " +
+                            "`isNuked` INTEGER NOT NULL, `isThreadAuthor` INTEGER NOT NULL, `postCount` TEXT, " +
+                            "`reputation` REAL NOT NULL, `memberGroup` TEXT, `avatarUrl` TEXT, " +
+                            "`imageUrlListJson` TEXT, `isComment` INTEGER NOT NULL, `commentsJson` TEXT, " +
+                            "`attachInfoJson` TEXT, `previousHtml` TEXT, `previousRawContent` TEXT, " +
+                            "`remoteDeleted` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`uid`, `pid`))"
+                )
+                db.execSQL(
+                    "INSERT INTO `cache_post_new` (" +
+                            "`uid`, `pid`, `tid`, `page`, `fid`, `author`, `authorId`, `lou`, `subject`, `vote`, " +
+                            "`score`, `postDate`, `signature`, `alterInfo`, `formatHtml`, `rawContent`, " +
+                            "`clientModel`, `isBlocked`, `isAnonymous`, `isMuted`, `muteTime`, `isNuked`, " +
+                            "`isThreadAuthor`, `postCount`, `reputation`, `memberGroup`, `avatarUrl`, " +
+                            "`imageUrlListJson`, `isComment`, `commentsJson`, `attachInfoJson`, `previousHtml`, " +
+                            "`previousRawContent`, `remoteDeleted`) " +
+                            "SELECT '$legacyUid', `pid`, `tid`, `page`, `fid`, `author`, `authorId`, `lou`, " +
+                            "`subject`, `vote`, `score`, `postDate`, `signature`, `alterInfo`, `formatHtml`, " +
+                            "`rawContent`, `clientModel`, `isBlocked`, `isAnonymous`, `isMuted`, `muteTime`, " +
+                            "`isNuked`, `isThreadAuthor`, `postCount`, `reputation`, `memberGroup`, `avatarUrl`, " +
+                            "`imageUrlListJson`, `isComment`, `commentsJson`, `attachInfoJson`, `previousHtml`, " +
+                            "`previousRawContent`, `remoteDeleted` FROM `cache_post`"
+                )
+                db.execSQL("DROP TABLE `cache_post`")
+                db.execSQL("ALTER TABLE `cache_post_new` RENAME TO `cache_post`")
+            }
+        }
+
+        /**
          * 只看某人已经改成独立页面、完全走网络，不再往这个库写作者发言。
          * 旧版本可能留下 page = 0 的作者缓存槽（正常整帖页从 1 开始），
          * 每次打开库时顺手清掉，避免这些死数据继续占体积。
@@ -92,7 +181,7 @@ abstract class CacheDatabase : RoomDatabase() {
                             context.applicationContext,
                             CacheDatabase::class.java,
                             DB_NAME
-                        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                             .addCallback(CLEANUP_CALLBACK)
                             .build()
                     }

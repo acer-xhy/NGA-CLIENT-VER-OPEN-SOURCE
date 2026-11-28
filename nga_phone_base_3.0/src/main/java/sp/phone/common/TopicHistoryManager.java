@@ -8,19 +8,25 @@ import com.alibaba.fastjson2.JSON;
 import java.util.ArrayList;
 import java.util.List;
 
+import gov.anzong.androidnga.account.AccountDataScope;
 import gov.anzong.androidnga.base.util.ContextUtils;
 import gov.anzong.androidnga.common.PreferenceKey;
 import com.client.androidnga.core.data.model.ThreadPageInfo;
 
 /**
  * Created by Justwen on 2018/1/17.
+ *
+ * 浏览历史按账号存。老版本的全局 key 只迁移给「升级那一刻的活动账号」，
+ * 切号后第一次访问会自动重新加载对应账号的历史，不会继续显示上一个账号的列表。
  */
 
 public class TopicHistoryManager {
 
-    private Context mContext;
+    private final Context mContext;
 
     private List<ThreadPageInfo> mTopicList;
+
+    private String mLoadedUid;
 
     private static final int MAX_HISTORY_TOPIC_COUNT = 40;
 
@@ -35,51 +41,83 @@ public class TopicHistoryManager {
 
     private TopicHistoryManager() {
         mContext = ContextUtils.getContext();
-        String topicStr = PreferenceManager.getDefaultSharedPreferences(mContext).getString(PreferenceKey.KEY_TOPIC_HISTORY, null);
-        if (topicStr != null) {
-            mTopicList = JSON.parseArray(topicStr, ThreadPageInfo.class);
-        }
-        if (mTopicList == null) {
-            mTopicList = new ArrayList<>();
-        }
     }
 
     public void addTopicHistory(ThreadPageInfo topic) {
-        if (mTopicList.contains(topic)) {
-            mTopicList.remove(topic);
-        } else if (mTopicList.size() >= MAX_HISTORY_TOPIC_COUNT){
-            mTopicList.remove(mTopicList.size() - 1);
+        List<ThreadPageInfo> list = ensureLoaded();
+        if (list.contains(topic)) {
+            list.remove(topic);
+        } else if (list.size() >= MAX_HISTORY_TOPIC_COUNT) {
+            list.remove(list.size() - 1);
         }
-        mTopicList.add(0,topic);
+        list.add(0, topic);
         commit();
     }
 
     public void removeTopicHistory(ThreadPageInfo topic) {
-        if (mTopicList.contains(topic)) {
-            mTopicList.remove(topic);
+        List<ThreadPageInfo> list = ensureLoaded();
+        if (list.contains(topic)) {
+            list.remove(topic);
             commit();
         }
     }
 
     public void removeTopicHistory(int index) {
-        mTopicList.remove(index);
+        List<ThreadPageInfo> list = ensureLoaded();
+        list.remove(index);
         commit();
     }
 
     public List<ThreadPageInfo> getTopicHistoryList() {
-        return mTopicList;
+        return ensureLoaded();
     }
 
     public void removeAllTopicHistory() {
-        mTopicList.clear();
+        ensureLoaded().clear();
         commit();
+    }
+
+    private List<ThreadPageInfo> ensureLoaded() {
+        String uid = AccountDataScope.INSTANCE.currentUid();
+        if (!uid.equals(mLoadedUid)) {
+            mLoadedUid = uid;
+            mTopicList = load(uid);
+        }
+        return mTopicList;
+    }
+
+    private List<ThreadPageInfo> load(String uid) {
+        String scopedKey = AccountDataScope.INSTANCE.scopedKeyFor(PreferenceKey.KEY_TOPIC_HISTORY, uid);
+        String topicStr = PreferenceManager.getDefaultSharedPreferences(mContext)
+                .getString(scopedKey, null);
+        if (topicStr == null && AccountDataScope.INSTANCE.isLegacyAccount()) {
+            // 旧版本只有全局 key，升级后归给启动时的活动账号
+            String legacy = PreferenceManager.getDefaultSharedPreferences(mContext)
+                    .getString(PreferenceKey.KEY_TOPIC_HISTORY, null);
+            if (legacy != null) {
+                topicStr = legacy;
+                PreferenceManager.getDefaultSharedPreferences(mContext)
+                        .edit()
+                        .putString(scopedKey, legacy)
+                        .remove(PreferenceKey.KEY_TOPIC_HISTORY)
+                        .apply();
+            }
+        }
+        if (topicStr != null) {
+            List<ThreadPageInfo> parsed = JSON.parseArray(topicStr, ThreadPageInfo.class);
+            if (parsed != null) {
+                return parsed;
+            }
+        }
+        return new ArrayList<>();
     }
 
     private void commit() {
         String topicStr = JSON.toJSONString(mTopicList);
+        // 用加载时的 uid，避免读完之后切号把旧账号的列表写进新账号
         PreferenceManager.getDefaultSharedPreferences(mContext)
                 .edit()
-                .putString(PreferenceKey.KEY_TOPIC_HISTORY,topicStr)
+                .putString(AccountDataScope.INSTANCE.scopedKeyFor(PreferenceKey.KEY_TOPIC_HISTORY, mLoadedUid), topicStr)
                 .apply();
     }
 

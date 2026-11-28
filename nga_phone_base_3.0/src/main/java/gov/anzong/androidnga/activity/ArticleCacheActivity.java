@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import gov.anzong.androidnga.R;
+import gov.anzong.androidnga.account.AccountDataScope;
 import gov.anzong.androidnga.base.util.ThreadUtils;
 import gov.anzong.androidnga.base.util.ToastUtils;
 import gov.anzong.androidnga.base.widget.TabLayoutEx;
@@ -72,7 +73,8 @@ public class ArticleCacheActivity extends BaseActivity {
      */
     private void loadCachePageList(int tid) {
         ThreadUtils.postOnSubThread(() -> {
-            List<CachePageEntity> pages = CacheDatabase.getInstance().cacheDao().loadPages(tid);
+            List<CachePageEntity> pages = CacheDatabase.getInstance().cacheDao()
+                    .loadPages(AccountDataScope.INSTANCE.currentUid(), tid);
             List<String> pageIndexes = new ArrayList<>(pages.size());
             for (CachePageEntity page : pages) {
                 pageIndexes.add(String.valueOf(page.getPage()));

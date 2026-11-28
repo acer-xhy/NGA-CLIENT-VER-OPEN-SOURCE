@@ -5,6 +5,7 @@ import com.alibaba.fastjson2.JSON
 import com.justwen.androidnga.base.network.retrofit.RetrofitHelper
 import com.justwen.androidnga.base.network.retrofit.awaitString
 import gov.anzong.androidnga.Utils
+import gov.anzong.androidnga.account.AccountDataScope
 import gov.anzong.androidnga.activity.compose.board.ForumBoardViewModel.BOARD_REMOTE_REQUEST_TIME_KEY
 import gov.anzong.androidnga.activity.compose.board.data.ForumsListBean
 import gov.anzong.androidnga.base.util.PreferenceUtils
@@ -117,8 +118,7 @@ object ForumBoardRepository {
     }
 
     fun loadBookmarkBoardList(context: Context): BoardEntity {
-        val fileName = BOARD_BOOKMARK_FILE_NAME
-        val dataFile = File(context.filesDir, fileName)
+        val dataFile = bookmarkFile(context)
 
         val bookmarkBoard = BoardEntity().apply {
             id = "bookmark"
@@ -135,10 +135,10 @@ object ForumBoardRepository {
             JSON.parseArray(Files.readFile(dataFile), BoardEntity::class.java)
         }.getOrNull()
         if (boardList == null) {
-            LogUtils.e("ForumBoardRepository", "board_bookmark.json 解析失败，已降级为空收藏")
+            LogUtils.e("ForumBoardRepository", dataFile.name + " 解析失败，已降级为空收藏")
             runCatching {
                 dataFile.renameTo(
-                    File(context.filesDir, fileName + ".corrupt." + System.currentTimeMillis())
+                    File(context.filesDir, dataFile.name + ".corrupt." + System.currentTimeMillis())
                 )
             }
             return bookmarkBoard
@@ -147,11 +147,38 @@ object ForumBoardRepository {
         return bookmarkBoard
     }
 
-    fun writeBookmarkBoard(context: Context, boardList: List<BoardEntity>) {
+    fun writeBookmarkBoard(
+        context: Context,
+        boardList: List<BoardEntity>,
+        scopeKey: String = AccountDataScope.currentScopeKey()
+    ) {
         val boardJson = JSON.toJSONString(boardList)
-        val dataFile = File(context.filesDir, BOARD_BOOKMARK_FILE_NAME)
+        val dataFile = File(context.filesDir, bookmarkFileName(scopeKey))
         // 收藏顺序完全依赖这个数组的行序，写坏一次就等于顺序全丢，必须原子写
         Files.writeFileAtomic(dataFile, boardJson)
+    }
+
+    private fun bookmarkFileName(scopeKey: String): String {
+        return BOARD_BOOKMARK_FILE_NAME.removeSuffix(".json") + "_" + scopeKey + ".json"
+    }
+
+    /**
+     * 当前账号的收藏文件。老版本只有一个全局 board_bookmark.json，
+     * 升级后只迁移给启动时的活动账号；其他账号从空收藏开始。
+     */
+    private fun bookmarkFile(context: Context): File {
+        val file = File(context.filesDir, bookmarkFileName(AccountDataScope.currentScopeKey()))
+        if (file.exists() || !AccountDataScope.isLegacyAccount()) {
+            return file
+        }
+        val legacy = File(context.filesDir, BOARD_BOOKMARK_FILE_NAME)
+        if (!legacy.exists()) {
+            return file
+        }
+        if (!legacy.renameTo(file)) {
+            runCatching { legacy.copyTo(file, overwrite = true) }
+        }
+        return file
     }
 
 

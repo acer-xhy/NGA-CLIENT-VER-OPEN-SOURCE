@@ -5,11 +5,13 @@ import androidx.room.Entity
 /**
  * 一页帖子的元信息。
  *
- * 主键是 [tid] + [page]，就是「整帖第 page 页」，只服务正常浏览的整帖缓存。
+ * 主键是 uid + [tid] + [page]，就是「某个账号缓存的整帖第 page 页」。
  * 只看某人 / 只看楼主是独立页面、完全走网络，不读不写这张表。
  */
-@Entity(tableName = "cache_page", primaryKeys = ["tid", "page"])
+@Entity(tableName = "cache_page", primaryKeys = ["uid", "tid", "page"])
 data class CachePageEntity(
+    /** 数据归属账号 */
+    val uid: String,
     val tid: Int,
     val page: Int,
     val totalRows: Int,

@@ -20,6 +20,7 @@ import java.util.List;
 import com.justwen.androidnga.base.router.Router;
 
 import gov.anzong.androidnga.R;
+import gov.anzong.androidnga.account.AccountDataScope;
 import gov.anzong.androidnga.activity.BaseActivity;
 import gov.anzong.androidnga.arouter.ARouterConstants;
 import io.reactivex.annotations.NonNull;
@@ -520,7 +521,8 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
         final int rows = mThreadInfo.totalRows;
         final String readSubject = subject;
         ThreadUtils.postOnSubThread(() -> CacheDatabase.getInstance().cacheDao()
-                .saveReadProgress(tid, page, first, floor, rows, readSubject, System.currentTimeMillis()));
+                .saveReadProgress(AccountDataScope.INSTANCE.currentUid(),
+                        tid, page, first, floor, rows, readSubject, System.currentTimeMillis()));
     }
 
     @Override
