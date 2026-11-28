@@ -52,9 +52,14 @@ class NgaAstPostView @JvmOverloads constructor(
         val scheme = base.copy(primary = accent, tertiary = accent)
         val textColor = colorResource(R.color.web_text_color)
         val contentSize = PhoneConfiguration.getInstance().topicContentSize.sp
-        val contentStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = contentSize)
+        val contentStyle = MaterialTheme.typography.bodyMedium.copy(
+            fontSize = contentSize,
+            lineHeight = (contentSize.value * 1.4f).sp
+        )
+        val signatureSize = (contentSize.value - 2f).coerceAtLeast(12f)
         val signatureStyle = MaterialTheme.typography.bodySmall.copy(
-            fontSize = (contentSize.value - 2f).sp
+            fontSize = signatureSize.sp,
+            lineHeight = (signatureSize * 1.4f).sp
         )
         val post = currentPost
 
