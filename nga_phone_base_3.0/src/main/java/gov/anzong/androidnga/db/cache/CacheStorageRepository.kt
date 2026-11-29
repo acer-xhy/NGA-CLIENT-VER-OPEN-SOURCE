@@ -23,6 +23,8 @@ data class CacheStorageStats(
     val postCacheRows: Long,
     val postCacheBytes: Long,
     val glideBytes: Long,
+    /** Glide 磁盘缓存里的图片条目数，不含 journal 等索引文件 */
+    val glideFileCount: Int,
     val webViewCacheBytes: Long,
     val webViewDataBytes: Long,
     val updateBytes: Long,
@@ -45,6 +47,9 @@ object CacheStorageRepository {
     private const val CACHE_DB_NAME = "cache_database.db"
 
     private const val GLIDE_CACHE_DIR = "image_manager_disk_cache"
+
+    /** Glide 缓存条目文件名：key 的散列加 `.分片序号`；journal 等索引文件不匹配。 */
+    private val GLIDE_CACHE_ENTRY_NAME = Regex("^[0-9a-zA-Z]+\\.[0-9]+$")
 
     private const val LEGACY_COIL_CACHE_DIR = "image_cache"
 
@@ -127,6 +132,7 @@ object CacheStorageRepository {
             postCacheRows = postTable?.rows ?: 0L,
             postCacheBytes = postTable?.bytes ?: 0L,
             glideBytes = sizeOf(glideDir),
+            glideFileCount = glideCacheFiles(glideDir).size,
             webViewCacheBytes = webViewCacheBytes,
             webViewDataBytes = webViewDataBytes,
             updateBytes = sizeOf(updateDir),
@@ -161,6 +167,44 @@ object CacheStorageRepository {
         return runCatching {
             Glide.get(context.applicationContext).clearDiskCache()
         }.isSuccess
+    }
+
+    /**
+     * Glide 磁盘缓存里的图片条目，按最近修改倒序。
+     *
+     * <p>每条缓存是「key 的散列 + 分片序号」形式的文件，内容就是编码后的图片字节，
+     * 可以直接解码预览；目录里的 journal 是缓存索引，不属于图片条目，这里过滤掉。
+     */
+    fun listGlideCacheFiles(context: Context): List<File> {
+        val dir = File(context.applicationContext.cacheDir, GLIDE_CACHE_DIR)
+        return glideCacheFiles(dir)
+    }
+
+    /**
+     * 删除指定的缓存条目文件，返回真正删掉的条数。
+     *
+     * <p>Glide 的 journal 在下次启动时才会和实际文件对齐：当前进程里它仍记着这些条目，
+     * 读取时发现文件缺失会当作未命中重新下载，缓存总量也会在 evict 时自行修正，
+     * 因此这里不做额外的索引改写。调用方应在主线程清一次 Glide 内存缓存，
+     * 否则已删除的图片仍会从内存里显示。
+     */
+    fun deleteGlideCacheFiles(files: List<File>): Int {
+        var deleted = 0
+        files.forEach { file ->
+            if (runCatching { file.delete() }.getOrDefault(false)) {
+                deleted++
+            }
+        }
+        return deleted
+    }
+
+    private fun glideCacheFiles(dir: File): List<File> {
+        if (!dir.isDirectory) {
+            return emptyList()
+        }
+        return (dir.listFiles() ?: emptyArray())
+            .filter { it.isFile && GLIDE_CACHE_ENTRY_NAME.matches(it.name) }
+            .sortedByDescending { it.lastModified() }
     }
 
     /**
