@@ -143,10 +143,13 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
                 // 网络结果已经先到了，这份缓存是旧的，丢掉，避免把新内容盖回去
                 return;
             }
+            // setData 必须是这段里最后一个碰 mBaseView 的调用：
+            // 它内部会更新回复数，页数变化时 ViewPager 会重建并销毁当前页，
+            // 随后 detachView() 把 mBaseView 置空，再往后调用就会 NPE。
             mBaseView.hideLoadingView();
-            mBaseView.setData(data);
             // 后台仍在请求：用下拉圈表示，不再用整页 loading 遮罩挡住已经显示的缓存
             mBaseView.setRefreshing(true);
+            mBaseView.setData(data);
         }
     };
 
