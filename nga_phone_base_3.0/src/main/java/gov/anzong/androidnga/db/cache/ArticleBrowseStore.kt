@@ -63,10 +63,13 @@ object ArticleBrowseStore {
                 page <= pageCount && posts.size == returnedRows
         // 一次落库固定一个 uid：写库过程中切号也不会把这一页写到另一个账号
         val uid = AccountDataScope.currentUid()
+        // 浏览一页就等同缓存这一页：索引按「已缓存」写，列表排序、更新检查、
+        // 逐页核对都用同一套逻辑，不再区分「主动缓存」和「浏览留存」两条路径
         CacheDatabase.getInstance().cacheDao().savePage(
             CacheEntityMapper.toTopicEntity(
                 pageInfo,
                 pageCount,
+                isCached = true,
                 uid = uid,
                 remoteRows = if (data.rowsTrusted) totalRows else 0,
                 pageCapacity = capacity

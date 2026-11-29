@@ -29,7 +29,7 @@ object CacheEntityMerger {
             topicMisc = new.topicMisc.ifBlank(old.topicMisc),
             position = new.position.ifZero(old.position),
             pageCount = maxOf(old.pageCount, new.pageCount),
-            // 浏览写入不能把「主动缓存」标记冲掉
+            // 一旦按已缓存入库就不再退回「未缓存」状态
             isCached = old.isCached || new.isCached,
             // 浏览写入的进度字段都是 0，用旧值兜住；真实进度由 saveReadProgress 走 UPDATE 写
             readPage = new.readPage.ifZero(old.readPage),
