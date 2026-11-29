@@ -126,7 +126,7 @@ keyPassword=<key 密码>
 
 发版流程：
 
-1. 在仓库根写 `版本说明_<版本>_<YYYYMMDD>.md`（中文段在前，客户端的「发现新版本」只显示这段），并把根 `build.gradle` 的 `appVersion` 改成同一版本；
+1. 在 `publish/` 下写 `版本说明_<版本>_<YYYYMMDD>.md`（中文段在前，客户端的「发现新版本」只显示这段），并把根 `build.gradle` 的 `appVersion` 改成同一版本；
 2. 提交并推送 `master`；
 3. 打 annotated tag（必须与 `appVersion` 完全一致）并推送；
 4. 等 `release.yml` 跑完，在 Releases 页面核对草稿的产物、说明与 `update.json`；
