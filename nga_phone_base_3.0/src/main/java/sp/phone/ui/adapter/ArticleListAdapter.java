@@ -645,8 +645,21 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
                 .show();
     }
 
+    /** 正文第一次画出内容时的回调，供 Fragment 决定什么时候撤 loading */
+    private Runnable mOnFirstContentReady;
+
+    public void setOnFirstContentReady(Runnable callback) {
+        mOnFirstContentReady = callback;
+    }
+
     private LocalWebView createLocalWebView() {
         LocalWebView localWebView = new LocalWebView(mContext);
+        localWebView.setOnFirstFrameListener(() -> {
+            Runnable callback = mOnFirstContentReady;
+            if (callback != null) {
+                callback.run();
+            }
+        });
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMarginStart(mContext.getResources().getDimensionPixelSize(R.dimen.material_standard_half));
         lp.setMarginEnd(mContext.getResources().getDimensionPixelSize(R.dimen.material_standard_half));

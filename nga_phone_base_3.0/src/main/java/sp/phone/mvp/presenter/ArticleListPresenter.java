@@ -75,15 +75,8 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
             if (mBaseView != null) {
                 mThreadData = data;
                 mBaseView.setRefreshing(false);
+                // loading 的撤销在 setData 内部按正文首帧对齐，这里不再叠加延迟
                 mBaseView.setData(data);
-                RxUtils.postDelay(300, new BaseSubscriber<Long>() {
-                    @Override
-                    public void onNext(Long aLong) {
-                        if (mBaseView != null) {
-                            mBaseView.hideLoadingView();
-                        }
-                    }
-                });
             }
         }
     };
@@ -146,9 +139,8 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
             // setData 必须是这段里最后一个碰 mBaseView 的调用：
             // 它内部会更新回复数，页数变化时 ViewPager 会重建并销毁当前页，
             // 随后 detachView() 把 mBaseView 置空，再往后调用就会 NPE。
-            mBaseView.hideLoadingView();
-            // 这里不显示下拉刷新圈：缓存是本地读的，不是用户下拉触发的刷新，
-            // 圈一转就消失反而在进帖时闪一下。后台请求继续进行，结果到了直接按差异刷新。
+            // loading 遮罩也交给 setData 去撤：它会等正文首帧画出来再撤，
+            // 免得先露出骨架、正文空白一两百毫秒（看着像闪一下）。
             mBaseView.setData(data);
         }
     };
