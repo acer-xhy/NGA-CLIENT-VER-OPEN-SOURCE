@@ -58,10 +58,14 @@ object ForumBoardRepository {
     }
 
     /**
-     * 诊断（样本收集期保留，攒够样本后再删）：把本地持久化的 board_list.json 原文与结构落盘。
+     * 诊断：把本地持久化的 board_list.json 原文与结构落盘。
      * 记录顶层条目数量、每条的 type/children，用来判定「切 tab 崩溃」是否由历史版本写平的列表引起。
+     * 只在可调试构建启用，release 包不写这类文件。
      */
     private fun dumpLocalBoardDiag(context: Context, file: File) {
+        if (!RetrofitHelper.isNetDiagEnabled()) {
+            return
+        }
         try {
             val diagDir = File(context.getExternalFilesDir(null), "diag")
             if (!diagDir.exists() && !diagDir.mkdirs()) {

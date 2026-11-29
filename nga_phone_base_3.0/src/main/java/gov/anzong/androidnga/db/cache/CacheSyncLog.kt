@@ -1,6 +1,7 @@
 package gov.anzong.androidnga.db.cache
 
 import com.alibaba.fastjson2.JSONObject
+import com.justwen.androidnga.base.network.retrofit.RetrofitHelper
 import gov.anzong.androidnga.base.util.ContextUtils
 import java.io.File
 import java.text.SimpleDateFormat
@@ -8,7 +9,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 缓存对账的分析日志（样本收集期用，攒够数据后可以关掉）。
+ * 缓存对账的分析日志，只在可调试构建启用，release 包不写这类文件。
  *
  * 每次落库、每次「点开缓存帖检查更新」、每次逐页核对都往同一个 jsonl 追加一行，
  * 字段和 `read.php` 返回的原文一一对应，方便事后拿真机数据和抓到的响应体一起看：
@@ -128,6 +129,9 @@ object CacheSyncLog {
     }
 
     private fun append(json: JSONObject) {
+        if (!RetrofitHelper.isNetDiagEnabled()) {
+            return
+        }
         try {
             val dir = File(ContextUtils.getContext().getExternalFilesDir(null), DIR_NAME)
             if (!dir.exists() && !dir.mkdirs()) {
