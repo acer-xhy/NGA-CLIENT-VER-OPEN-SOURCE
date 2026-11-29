@@ -4,7 +4,12 @@ import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 
 import java.io.IOException;
+import java.net.ConnectException;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
+
+import javax.net.ssl.SSLException;
 
 import gov.anzong.androidnga.R;
 import gov.anzong.androidnga.base.util.ContextUtils;
@@ -28,6 +33,11 @@ public class ErrorConvertFactory {
     private static final String MESSAGE_GENERIC_FAIL = "加载失败，请稍后重试";
 
     /**
+     * 超过这个长度的异常原文（解析器会把整段响应体拼进 message）不直接上屏。
+     */
+    private static final int MAX_RAW_MESSAGE_LENGTH = 80;
+
+    /**
      * HTML 错误页里只取像提示语的行，避免把导航、页脚文字当成错误原因。
      */
     private static final String TIP_KEYWORDS = "错误|失败|权限|登录|删除|不存在|条件|结果|无法|禁止|限制|超时|繁忙|稍后|重试";
@@ -41,8 +51,13 @@ public class ErrorConvertFactory {
     }
 
     public static String getErrorMessage(Throwable throwable) {
-        if (throwable instanceof UnknownHostException) {
-            return ContextUtils.getString(R.string.network_error);
+        if (throwable instanceof UnknownHostException
+                || throwable instanceof ConnectException
+                || throwable instanceof SocketTimeoutException
+                || throwable instanceof SocketException
+                || throwable instanceof SSLException) {
+            // 这几类异常 getMessage() 都是英文原文（Unable to resolve host / Failed to connect to ...）
+            return ContextUtils.getString(R.string.network_unavailable);
         }
         if (throwable instanceof HttpException) {
             HttpException exception = (HttpException) throwable;
@@ -53,7 +68,15 @@ public class ErrorConvertFactory {
             return describeHttpCode(exception.code(), requestUrl(exception));
         }
         String message = throwable.getMessage();
-        return message == null || message.isEmpty() ? MESSAGE_GENERIC_FAIL : message;
+        if (message == null || message.isEmpty()) {
+            return MESSAGE_GENERIC_FAIL;
+        }
+        // 解析失败时 fastjson 会把整段响应体拼进 message（invalid escape character EOI ... {"data":{...），
+        // 原文既看不懂又会把界面撑爆，这里只保留一句人话。
+        if (message.length() > MAX_RAW_MESSAGE_LENGTH || message.contains("fastjson-version")) {
+            return MESSAGE_GENERIC_FAIL;
+        }
+        return message;
     }
 
     /**

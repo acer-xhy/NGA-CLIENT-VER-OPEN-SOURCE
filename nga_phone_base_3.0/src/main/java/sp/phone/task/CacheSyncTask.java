@@ -29,6 +29,7 @@ import gov.anzong.androidnga.db.cache.CacheTopicEntity;
 import gov.anzong.androidnga.db.cache.ContentNormalizer;
 import gov.anzong.androidnga.http.OnHttpCallBack;
 import sp.phone.mvp.model.ArticleListModel;
+import sp.phone.mvp.model.convert.ErrorConvertFactory;
 import sp.phone.param.ArticleListParam;
 
 /**
@@ -222,10 +223,11 @@ public class CacheSyncTask {
         } catch (Throwable t) {
             t.printStackTrace();
             if (mVerifyMode) {
-                notifyVerifyFinished(new VerifyResult(mTid, 0, 0, 0, 0, 0, "核对出错：" + t.getMessage()));
+                notifyVerifyFinished(new VerifyResult(mTid, 0, 0, 0, 0, 0,
+                        "核对出错：" + ErrorConvertFactory.getErrorMessage(t)));
             } else {
                 notifyCheckResult(new CheckResult(mTid, State.UNREACHABLE, 0, 0, 0, 0, 0, 0,
-                        0, 0, false, "检查出错：" + t.getMessage()));
+                        0, 0, false, "检查出错：" + ErrorConvertFactory.getErrorMessage(t)));
             }
         } finally {
             if (sRunning == this) {
