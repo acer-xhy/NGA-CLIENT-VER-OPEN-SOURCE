@@ -17,6 +17,7 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.fragment.app.FragmentManager;
+import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.justwen.androidnga.base.router.Router;
@@ -228,6 +229,132 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
 
     private boolean mWifiConnected;
 
+    /**
+     * 差异刷新的比较规则。
+     *
+     * pid 用来认「是不是同一楼」——lou 会随删楼前后移动场景变化，不能当身份；
+     * 内容则要逐项比：库里每次读出来的都是新对象，引用相等在这里没有意义。
+     * 被云端删掉的楼不会从列表里消失（本地保留原内容 + 标注），所以「删除」体现为
+     * 同一 pid 的 remoteDeleted 由 false 变 true，走 areContentsTheSame=false + payload 刷新。
+     */
+    private static class PostDiffCallback extends DiffUtil.Callback {
+
+        private final List<ThreadPostInfo> mOldList;
+
+        private final List<ThreadPostInfo> mNewList;
+
+        PostDiffCallback(List<ThreadPostInfo> oldList, List<ThreadPostInfo> newList) {
+            mOldList = oldList;
+            mNewList = newList;
+        }
+
+        @Override
+        public int getOldListSize() {
+            return mOldList.size();
+        }
+
+        @Override
+        public int getNewListSize() {
+            return mNewList.size();
+        }
+
+        @Override
+        public boolean areItemsTheSame(int oldPosition, int newPosition) {
+            return mOldList.get(oldPosition).pid == mNewList.get(newPosition).pid;
+        }
+
+        @Override
+        public boolean areContentsTheSame(int oldPosition, int newPosition) {
+            return sameContent(mOldList.get(oldPosition), mNewList.get(newPosition), false, false);
+        }
+
+        @Override
+        public Object getChangePayload(int oldPosition, int newPosition) {
+            ThreadPostInfo oldRow = mOldList.get(oldPosition);
+            ThreadPostInfo newRow = mNewList.get(newPosition);
+            // 正文没动、只有「云端改过 / 云端删了」的标记变了：只重画底部标注，不动 WebView
+            if (sameContent(oldRow, newRow, true, false)) {
+                return PAYLOAD_CACHE_STATE;
+            }
+            if (sameContent(oldRow, newRow, false, true)) {
+                return PAYLOAD_SCORE;
+            }
+            return null;
+        }
+    }
+
+    private static boolean sameContent(ThreadPostInfo a, ThreadPostInfo b,
+                                       boolean ignoreCacheState, boolean ignoreScore) {
+        if (a == b) {
+            return true;
+        }
+        if (a == null || b == null) {
+            return false;
+        }
+        if (a.pid != b.pid || a.lou != b.lou) {
+            return false;
+        }
+        if (!ignoreScore && a.score != b.score) {
+            return false;
+        }
+        if (!ignoreCacheState
+                && (a.remoteDeleted != b.remoteDeleted
+                || !TextUtils.equals(a.previousRawContent, b.previousRawContent)
+                || !TextUtils.equals(a.previousHtml, b.previousHtml))) {
+            return false;
+        }
+        return TextUtils.equals(a.rawContent, b.rawContent)
+                && TextUtils.equals(a.formatHtml, b.formatHtml)
+                && TextUtils.equals(a.author, b.author)
+                && a.authorId == b.authorId
+                && TextUtils.equals(a.subject, b.subject)
+                && TextUtils.equals(a.vote, b.vote)
+                && TextUtils.equals(a.postDate, b.postDate)
+                && TextUtils.equals(a.signature, b.signature)
+                && TextUtils.equals(a.alterInfo, b.alterInfo)
+                && a.clientModel == b.clientModel
+                && a.isBlocked == b.isBlocked
+                && a.isAnonymous == b.isAnonymous
+                && a.isMuted == b.isMuted
+                && TextUtils.equals(a.muteTime, b.muteTime)
+                && a.isNuked == b.isNuked
+                && a.isThreadAuthor == b.isThreadAuthor
+                && TextUtils.equals(a.postCount, b.postCount)
+                && a.reputation == b.reputation
+                && TextUtils.equals(a.memberGroup, b.memberGroup)
+                && TextUtils.equals(a.avatarUrl, b.avatarUrl)
+                && a.imageUrlList.equals(b.imageUrlList)
+                && a.isComment == b.isComment
+                && sameComments(a.comments, b.comments);
+    }
+
+    /** 楼中楼只比一层：外层的这些字段已经保证没变，这里只看渲染出来的评论内容 */
+    private static boolean sameComments(List<ThreadPostInfo> a, List<ThreadPostInfo> b) {
+        if (a == b) {
+            return true;
+        }
+        if (a == null || b == null || a.size() != b.size()) {
+            return false;
+        }
+        for (int i = 0; i < a.size(); i++) {
+            ThreadPostInfo left = a.get(i);
+            ThreadPostInfo right = b.get(i);
+            if (left == null || right == null) {
+                if (left != right) {
+                    return false;
+                }
+                continue;
+            }
+            if (left.pid != right.pid
+                    || !TextUtils.equals(left.rawContent, right.rawContent)
+                    || !TextUtils.equals(left.formatHtml, right.formatHtml)
+                    || !TextUtils.equals(left.author, right.author)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public class ArticleViewHolder extends RecyclerView.ViewHolder {
 
         TextView nickNameTV;
@@ -291,7 +418,17 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
     }
 
     public void setData(ThreadInfo data) {
+        List<ThreadPostInfo> oldList = mData == null ? null : mData.postInfoList;
         mData = data;
+        List<ThreadPostInfo> newList = data == null ? java.util.Collections.emptyList() : data.postInfoList;
+        if (oldList == null || oldList.isEmpty() || newList.isEmpty()) {
+            notifyDataSetChanged();
+            return;
+        }
+        // 先展示本地缓存、网络回来后再更新时，用差异刷新而不是整体重建：
+        // RecyclerView 会自己处理插入位置、只重绘真正变了的楼层，滚动位置和图片都不丢。
+        DiffUtil.DiffResult result = DiffUtil.calculateDiff(new PostDiffCallback(oldList, newList));
+        result.dispatchUpdatesTo(this);
     }
 
     /**
@@ -371,6 +508,41 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
         viewHolder.contentTextView.setTextSize(TypedValue.COMPLEX_UNIT_SP, PhoneConfiguration.getInstance().getTopicContentSize());
         // viewHolder.contentTV.setTextSize(PhoneConfiguration.getInstance().getTopicContentSize());
         return viewHolder;
+    }
+
+    /** 差异刷新时只更新底部标注（正文没变，重载 WebView 会闪一下） */
+    private static final Object PAYLOAD_CACHE_STATE = new Object();
+
+    /** 差异刷新时只更新点赞数 */
+    private static final Object PAYLOAD_SCORE = new Object();
+
+    /**
+     * 带 payload 的局部刷新：正文没变时别整个重绑，
+     * 只把「云端已修改 / 云端已删除」那行标注重画一遍。
+     */
+    @Override
+    public void onBindViewHolder(@NonNull ArticleViewHolder holder, int position, @NonNull List<Object> payloads) {
+        if (payloads.isEmpty() || mData == null || position < 0 || position >= mData.postInfoList.size()) {
+            onBindViewHolder(holder, position);
+            return;
+        }
+        ThreadPostInfo row = mData.postInfoList.get(position);
+        boolean bodyChanged = false;
+        boolean needCacheState = false;
+        for (Object payload : payloads) {
+            if (payload == PAYLOAD_CACHE_STATE) {
+                needCacheState = true;
+            } else if (payload == PAYLOAD_SCORE) {
+                holder.scoreTv.setText(MessageFormat.format("{0}", row.score));
+            } else {
+                bodyChanged = true;
+            }
+        }
+        if (bodyChanged) {
+            onBindViewHolder(holder, position);
+        } else if (needCacheState) {
+            bindCacheState(holder, row);
+        }
     }
 
     @Override
