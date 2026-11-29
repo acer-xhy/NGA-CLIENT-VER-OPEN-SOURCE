@@ -92,12 +92,15 @@ class ThreadInfoHtmlParse {
             __U = userMap,
             __R = posts,
             __R__ROWS = posts.size,
-            __R__ROWS_PAGE = posts.size,
+            __R__ROWS_PAGE = pageSize,
             __ROWS = posts.size,
             __PAGE = currentPage
         )
 
         val threadInfo = ThreadInfoParse().parseThreadInfo(html, threadBean, config) ?: return null
+        // 网页只给出当前页的楼层；这里按 replies / 总页数估算出来的 totalRows 不是准确值，
+        // 只够用来算分页上限，不能拿去判断「哪些 lou 被删了」，所以标记成不可信。
+        threadInfo.rowsTrusted = false
         // 网页只给出当前页的楼层；总楼层数优先取 postArg.setDefault 的 replies（与 JSON 的 __ROWS 完全一致），
         // 取不到时按 __PAGE 里的总页数估算，保证分页不会少。
         threadInfo.totalRows = when {

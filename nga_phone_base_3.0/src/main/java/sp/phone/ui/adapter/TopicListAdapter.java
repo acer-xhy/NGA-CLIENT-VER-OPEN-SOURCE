@@ -25,6 +25,7 @@ import com.client.androidnga.core.data.model.ThreadPageInfo;
 import sp.phone.param.TopicTitleHelper;
 import sp.phone.rxjava.RxUtils;
 import sp.phone.theme.ThemeManager;
+import sp.phone.util.TopicReplyBadge;
 
 public class TopicListAdapter extends BaseAppendableAdapter<ThreadPageInfo, TopicListAdapter.TopicViewHolder> {
 
@@ -113,13 +114,11 @@ public class TopicListAdapter extends BaseAppendableAdapter<ThreadPageInfo, Topi
     private String buildReplyText(ThreadPageInfo entry) {
         int replies = entry.getReplies();
         CacheTopicEntity progress = mProgressMap == null ? null : mProgressMap.get(entry.getTid());
-        if (progress == null || progress.getReadRows() <= 0) {
+        if (progress == null) {
             return String.valueOf(replies);
         }
-        // 中间删过楼时最后一楼的楼层号可能大于 rows - 1，封顶到 rows - 1
-        int read = Math.min(progress.getReadFloor(), progress.getReadRows() - 1);
-        int unread = Math.max(0, replies - read);
-        return unread > 0 ? replies + " (+" + unread + ")" : String.valueOf(replies);
+        // 新增数按「上次阅读时的总楼数」算，而不是最后一屏的楼层号，见 TopicReplyBadge
+        return TopicReplyBadge.format(replies, progress.getReadRows());
     }
 
     public class TopicViewHolder extends RecyclerView.ViewHolder {

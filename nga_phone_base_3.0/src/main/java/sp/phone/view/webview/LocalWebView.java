@@ -26,6 +26,27 @@ public class LocalWebView extends WebViewEx implements DownloadListener {
 
     private String mContentData;
 
+    /** 正文第一次画出内容的回调，只触发一次 */
+    private Runnable mOnFirstFrame;
+
+    /**
+     * 等这个 WebView 第一次把内容画上屏的回调。
+     * 用来把「撤掉 loading 遮罩」的时机对齐到正文真正可见的那一刻，
+     * 否则骨架先出来、正文空白一两百毫秒，看着就是闪一下。
+     */
+    public void setOnFirstFrameListener(Runnable listener) {
+        mOnFirstFrame = listener;
+    }
+
+    /** 由 WebViewClientEx 在 onPageCommitVisible 调用，只会生效一次 */
+    public void notifyFirstFrame() {
+        Runnable listener = mOnFirstFrame;
+        mOnFirstFrame = null;
+        if (listener != null) {
+            listener.run();
+        }
+    }
+
     public LocalWebView(Context context) {
         this(context, null);
     }
@@ -56,6 +77,8 @@ public class LocalWebView extends WebViewEx implements DownloadListener {
     public void setLocalMode() {
         mWebViewClientEx = new WebViewClientEx();
         setWebViewClient(mWebViewClientEx);
+        // 正文图片交给 Glide，统一走 image_manager_disk_cache 这一份缓存
+        mWebViewClientEx.setInterceptWebImages(true);
 
         WebSettings settings = getSettings();
         settings.setJavaScriptEnabled(true);

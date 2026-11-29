@@ -14,8 +14,38 @@ class ThreadInfo : JavaBean {
     @JvmField
     var basicInfo: ThreadBasicInfo? = null
 
+    /**
+     * 帖子楼层位置总数（__ROWS）：最大 lou + 1。
+     *
+     * 注意这不是「现存楼层数」：删楼不会让它变小，只有新楼才会让它变大。
+     * 分页按这个值切 lou 区间，所以它同时决定总页数和末页上界。
+     */
     @JvmField
     var totalRows: Int = 0
+
+    /**
+     * 本次这一页服务端实际返回的楼层条数（__R__ROWS）。
+     * 与 `postInfoList.size` 比对可以判断解析有没有丢行。
+     */
+    @JvmField
+    var returnedRows: Int = 0
+
+    /**
+     * 服务端这一页的容量（__R__ROWS_PAGE，实测恒为 20）。
+     * 不要再拿客户端常量 20 当页大小：账号设置可变，末页也不满。
+     */
+    @JvmField
+    var pageCapacity: Int = 0
+
+    /**
+     * [totalRows] 是否可信。
+     *
+     * JSON 直出（__output=8）和 app_api 给的是服务端真实的楼层位置总数；
+     * 网页解析只能靠 replies / 总页数估算，合集帖的 replies 与楼层数根本不同源
+     * （实测 667 vs 194），那种估算值不能用来标「哪些楼被删了」。
+     */
+    @JvmField
+    var rowsTrusted: Boolean = false
 
     /**
      * 从服务端获取的原始数据
@@ -172,6 +202,21 @@ class ThreadPostInfo : JavaBean {
      */
     @JvmField
     var previousHtml: String? = null
+
+    /**
+     * 本地缓存专用：改动前正文的原始 BBCode。
+     * previousHtml 是当时那份配置渲染出来的，换主题后样式对不上；要看「原文到底写了什么」用这个。
+     */
+    @JvmField
+    var previousRawContent: String? = null
+
+    /** 本地缓存专用：写入时算好的正文归一化哈希，比对用 */
+    @JvmField
+    var contentHash: String? = null
+
+    /** 本地缓存专用：最近一次和云端核对这一楼的时间 */
+    @JvmField
+    var verifiedAt: Long = 0
 }
 
 enum class ClientModel(val modelName: String) {

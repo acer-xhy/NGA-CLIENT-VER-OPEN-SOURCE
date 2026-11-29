@@ -116,6 +116,8 @@ public class TopicCacheTask {
 
     private void runTask() {
         int cachedPages = 0;
+        // 这次任务往库里多写进去多少楼，补全半页、追加末页、拉新页都算
+        int addedPosts = 0;
         try {
             CacheDao dao = CacheDatabase.getInstance().cacheDao();
             ArticleListModel model = new ArticleListModel();
@@ -126,12 +128,20 @@ public class TopicCacheTask {
             int maxCached = 0;
             int totalRows = 0;
             int pageSize = 0;
+            // 页容量以服务端给过的值为准（上次缓存时记下的 __R__ROWS_PAGE），
+            // 拿不到再看已缓存页的实际条数，最后才退回 20
+            CacheTopicEntity cachedTopic = dao.loadTopic(mUid, mTid);
+            if (cachedTopic != null && cachedTopic.getPageCapacity() > 0) {
+                pageSize = cachedTopic.getPageCapacity();
+            }
             for (CachePageEntity item : cached) {
                 maxCached = Math.max(maxCached, item.getPage());
                 totalRows = Math.max(totalRows, item.getTotalRows());
-                pageSize = Math.max(pageSize, dao.loadPosts(mUid, mTid, item.getPage()).size());
+                if (pageSize <= 0) {
+                    pageSize = Math.max(pageSize, dao.loadPosts(mUid, mTid, item.getPage()).size());
+                }
             }
-            if (pageSize < DEFAULT_PAGE_SIZE) {
+            if (pageSize <= 0) {
                 // 只缓存过末页时，页内楼层数会明显偏小，不能拿它推算总页数
                 pageSize = DEFAULT_PAGE_SIZE;
             }
@@ -150,10 +160,12 @@ public class TopicCacheTask {
                     finish(false, 0, "第 1 页没有数据，已停止");
                     return;
                 }
-                pageSize = Math.max(first.postInfoList.size(), DEFAULT_PAGE_SIZE);
+                pageSize = first.pageCapacity > 0 ? first.pageCapacity
+                        : Math.max(first.postInfoList.size(), DEFAULT_PAGE_SIZE);
                 totalRows = first.totalRows;
                 totalPages = totalRows > 0 ? ceilPages(totalRows, pageSize) : 1;
                 saveFull(dao, 1, first);
+                addedPosts += dao.loadPosts(mUid, mTid, 1).size();
                 anchor = 1;
                 cachedPages = 1;
             } else if (totalPages <= maxCached) {
@@ -163,7 +175,9 @@ public class TopicCacheTask {
                     finish(false, cachedPages, "末页探测失败，现有缓存已保留");
                     return;
                 }
+                int beforeCount = dao.loadPosts(mUid, mTid, maxCached).size();
                 appendLast(dao, maxCached, last);
+                addedPosts += Math.max(0, dao.loadPosts(mUid, mTid, maxCached).size() - beforeCount);
                 totalRows = Math.max(totalRows, last.totalRows);
                 totalPages = totalRows > 0 ? ceilPages(totalRows, pageSize) : maxCached;
                 anchor = maxCached;
@@ -184,9 +198,23 @@ public class TopicCacheTask {
                 if (mCancelled) {
                     break;
                 }
-                if (page == anchor || containsPage(cached, page)) {
-                    // 已缓存的非末页永久冻结，不重复请求
+                if (page == anchor) {
                     continue;
+                }
+                boolean alreadyCached = containsPage(cached, page);
+                if (alreadyCached) {
+                    // 已缓存的页默认冻结，但「条数不够」要补：上次缓存中途被掐断、或者旧版本只存了半页，
+                    // 都会留下一条不满的页，光看「这页存在」就跳过会永远补不齐。
+                    int expected = expectedCountFor(page, totalRows, pageSize);
+                    int actual = dao.loadPosts(mUid, mTid, page).size();
+                    int lastReturned = returnedCountOf(cached, page);
+                    if (expected <= 0 || actual >= expected) {
+                        continue;
+                    }
+                    // 上次请求服务端就只返回这么多，说明是云端删楼而不是本地缺，别反复重取
+                    if (lastReturned > 0 && actual == lastReturned) {
+                        continue;
+                    }
                 }
                 ThreadInfo data = requestWithRetry(model, page);
                 if (data == null) {
@@ -201,9 +229,15 @@ public class TopicCacheTask {
                     // 已经越过真实页数，服务端给了空页，直接收尾
                     break;
                 }
+                int beforeCount = alreadyCached ? dao.loadPosts(mUid, mTid, page).size() : 0;
                 saveFull(dao, page, data);
+                int afterCount = dao.loadPosts(mUid, mTid, page).size();
+                // 这一页这次多出来的楼层就是「新增」，补全半页和追加末页都会算进来
+                addedPosts += Math.max(0, afterCount - beforeCount);
                 // 事务正常返回即代表本页已落库，直接用这份刚写入的对象计数，不再回查。
-                cachedPages++;
+                if (!alreadyCached) {
+                    cachedPages++;
+                }
                 if (data.totalRows > 0) {
                     int newTotal = ceilPages(data.totalRows, pageSize);
                     if (newTotal > totalPages) {
@@ -219,9 +253,24 @@ public class TopicCacheTask {
                 finish(true, cachedPages, "已取消，已缓存的内容保留");
                 return;
             }
+            // 收尾：按全帖楼层数把每页的 lou 区间补齐。被冻结、没重取的页也会在这里拿到区间，
+            // 之后想按区间核对「哪一层没了」才有依据；returnedCount 不动（那列只在真请求过该页时才有意义）。
+            if (totalRows > 0 && pageSize > 0) {
+                for (CachePageEntity item : dao.loadPages(mUid, mTid)) {
+                    int start = (item.getPage() - 1) * pageSize;
+                    int end = Math.min(item.getPage() * pageSize - 1, totalRows - 1);
+                    int expected = Math.max(0, end - start + 1);
+                    dao.updatePageRange(mUid, mTid, item.getPage(), totalRows, start, end, expected,
+                            System.currentTimeMillis());
+                }
+            }
             int realPages = dao.loadPages(mUid, mTid).size();
             dao.updatePageCount(mUid, mTid, realPages);
-            finish(false, realPages, "缓存完成，共 " + realPages + " 页");
+            String doneMessage = "缓存完成，共 " + realPages + " 页";
+            if (addedPosts > 0) {
+                doneMessage += "，新增 " + addedPosts + " 楼";
+            }
+            finish(false, realPages, doneMessage);
         } catch (Throwable e) {
             e.printStackTrace();
             finish(false, cachedPages, "缓存出错：" + e.getMessage());
@@ -282,7 +331,9 @@ public class TopicCacheTask {
 
     /** 未缓存页：完整写入，同 pid 按合并规则保留更完整的那份 */
     private void saveFull(CacheDao dao, int page, ThreadInfo info) {
-        int pageCount = dao.loadPages(mUid, mTid).size() + 1;
+        // 索引上的页数取「已有页数」和「这一页的页码」里的大者：补半页时这一页早就存在，
+        // 拿「页数 + 1」会把页数虚报出去（真实页数最后由 updatePageCount 覆盖）
+        int pageCount = Math.max(dao.loadPages(mUid, mTid).size(), page);
         CacheTopicEntity topic = buildTopic(dao, pageCount, info);
         CachePageEntity pageEntity = CacheEntityMapper.INSTANCE.toPageEntity(mTid, page, info, mUid);
         dao.savePage(topic, pageEntity, mapPosts(page, info), false);
@@ -317,7 +368,9 @@ public class TopicCacheTask {
             }
         }
         if (pageInfo != null) {
-            return CacheEntityMapper.INSTANCE.toTopicEntity(pageInfo, pageCount, true, mUid);
+            // 顺手把这次的 __ROWS / 页容量 / lastmodify / lastpost 记到索引上，下次点开缓存帖检查更新时当基线
+            return CacheEntityMapper.INSTANCE.toTopicEntity(pageInfo, pageCount, true, mUid,
+                    info.totalRows, info.pageCapacity);
         }
         return CacheEntityMapper.INSTANCE.emptyTopic(mTid, pageCount, true, mUid);
     }
@@ -327,6 +380,25 @@ public class TopicCacheTask {
             return 0;
         }
         return (int) Math.ceil(totalRows / (double) pageSize);
+    }
+
+    /** 这一页理论上该有多少楼：非末页是整页容量，末页按 __ROWS 余数算 */
+    private int expectedCountFor(int page, int totalRows, int pageSize) {
+        if (totalRows <= 0 || pageSize <= 0) {
+            return 0;
+        }
+        int start = (page - 1) * pageSize;
+        return Math.max(0, Math.min(pageSize, totalRows - start));
+    }
+
+    /** 上次请求这一页时服务端实际返回了几条；旧数据没记过这个值是 0 */
+    private int returnedCountOf(List<CachePageEntity> cached, int page) {
+        for (CachePageEntity item : cached) {
+            if (item.getPage() == page) {
+                return item.getReturnedCount();
+            }
+        }
+        return 0;
     }
 
     private boolean containsPage(List<CachePageEntity> cached, int page) {

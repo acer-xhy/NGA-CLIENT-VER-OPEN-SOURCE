@@ -75,15 +75,8 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
             if (mBaseView != null) {
                 mThreadData = data;
                 mBaseView.setRefreshing(false);
+                // loading 的撤销在 setData 内部按正文首帧对齐，这里不再叠加延迟
                 mBaseView.setData(data);
-                RxUtils.postDelay(300, new BaseSubscriber<Long>() {
-                    @Override
-                    public void onNext(Long aLong) {
-                        if (mBaseView != null) {
-                            mBaseView.hideLoadingView();
-                        }
-                    }
-                });
             }
         }
     };
@@ -121,6 +114,36 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
     private final OnHttpCallBack<ThreadInfo> mRetryCallback = new RetryCallback();
 
     private final OnHttpCallBack<ThreadInfo> mDataCallBack = new ArticleCallback();
+
+    /**
+     * 进入页面时先读本地：这一页以前浏览/缓存过就能立刻显示，不用等网络。
+     * 网络结果随后到达，由 Adapter 按差异刷新（新增插入、改动和删除只重绘对应的楼）。
+     */
+    private final OnHttpCallBack<ThreadInfo> mCacheCallback = new OnHttpCallBack<ThreadInfo>() {
+        @Override
+        public void onError(String text) {
+            // 这一页没缓存过，属于正常情况，继续等网络即可
+        }
+
+        @Override
+        public void onError(String msg, Throwable t) {
+            // 读库失败也退回「直接等网络」
+        }
+
+        @Override
+        public void onSuccess(ThreadInfo data) {
+            if (mBaseView == null || mThreadData != null) {
+                // 网络结果已经先到了，这份缓存是旧的，丢掉，避免把新内容盖回去
+                return;
+            }
+            // setData 必须是这段里最后一个碰 mBaseView 的调用：
+            // 它内部会更新回复数，页数变化时 ViewPager 会重建并销毁当前页，
+            // 随后 detachView() 把 mBaseView 置空，再往后调用就会 NPE。
+            // loading 遮罩也交给 setData 去撤：它会等正文首帧画出来再撤，
+            // 免得先露出骨架、正文空白一两百毫秒（看着像闪一下）。
+            mBaseView.setData(data);
+        }
+    };
 
     @Override
     protected ArticleListModel onCreateModel() {
@@ -351,6 +374,8 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
     @Override
     protected void onResume() {
         if (mRequestParam != null && !mRequestParam.loadCache && mThreadData == null) {
+            // 先展示本地缓存（如果有），再请求网络；网络回来后做差异更新而不是整页重建
+            mBaseModel.loadCachePage(mRequestParam, mCacheCallback);
             loadPage(mRequestParam);
         }
         super.onResume();

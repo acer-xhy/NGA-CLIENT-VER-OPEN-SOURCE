@@ -5,6 +5,8 @@
     <string name="menu_login">登录</string>
     <string name="menu_setting">设置</string>
     <string name="menu_cache_management">缓存管理</string>
+    <string name="menu_cache_verify">核对已缓存页面</string>
+    <string name="menu_cache_refill">补缓存缺页</string>
     <string name="menu_exit">退出</string>
     <string name="username">用户名</string>
     <string name="dbusername">豆瓣妹子用户邮箱</string>
@@ -60,6 +62,7 @@
     <string name="avoidWindfury">防止风怒机制</string>
     <string name="avatar">头像</string>
     <string name="network_error">网络错误</string>
+    <string name="network_unavailable">网络连接失败，请检查网络后重试</string>
     <string name="datafromserver_error">服务器返回数据错误</string>
     <string name="book_mark_successfully">收藏成功</string>
     <string name="already_bookmarked">链接已经在收藏夹里了</string>
@@ -391,7 +394,7 @@
 
     <!-- error -->
     <string name="error_load_failed">加载失败，请重试！</string>
-    <string name="empty_cache_topic">还没有缓存帖子\n在帖子详情页点击“缓存本帖”后会显示在这里</string>
+    <string name="empty_cache_topic">还没有浏览或缓存过帖子\n打开任意帖子后会记录在这里；点“缓存本帖”可长期留存</string>
     <string name="error_login_again">请重新登录！</string>
     <string name="error_network">网络错误</string>
 

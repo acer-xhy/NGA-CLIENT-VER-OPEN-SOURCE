@@ -294,16 +294,25 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
                 .map(new Function<String, ThreadInfo>() {
                     @Override
                     public ThreadInfo apply(@NonNull String s) throws Exception {
-                        ThreadInfo data = viaHtml
-                                ? ThreadInfoHtmlParse.parse(s, new HtmlConfigService(), param.page, param.tid)
-                                : ThreadInfoParse.parse(s, new HtmlConfigService());
+                        ThreadInfo data = null;
+                        try {
+                            data = viaHtml
+                                    ? ThreadInfoHtmlParse.parse(s, new HtmlConfigService(), param.page, param.tid)
+                                    : ThreadInfoParse.parse(s, new HtmlConfigService());
+                        } catch (Throwable t) {
+                            // 截断的 JSON 会让解析器直接抛异常（fastjson: invalid escape character EOI），
+                            // 这里必须转成 ServerException，否则下面的「改走网页」兜底会被整个跳过。
+                            writeDiag(diagName(viaHtml ? "html_fail" : "fail", param.tid, attempt), url, s, t);
+                        }
                         if (data == null) {
+                            writeDiag(diagName(viaHtml ? "html_empty" : "empty", param.tid, attempt), url, s, null);
                             if (viaHtml) {
-                                throw new ServerException("empty page");
+                                throw new ServerException("网页数据解析失败");
                             }
                             String errorMsg = ForumParsekUtils.parseErrorMsg(s);
-                            throw new ServerException(errorMsg != null ? errorMsg : "parse failed");
+                            throw new ServerException(errorMsg != null ? errorMsg : "数据解析失败，请稍后重试");
                         }
+                        writeDiag(diagName(viaHtml ? "html_ok" : "ok", param.tid, attempt), url, s, null);
                         return data;
                     }
                 })
@@ -315,11 +324,14 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
                 }, new io.reactivex.functions.Consumer<Throwable>() {
                     @Override
                     public void accept(Throwable t) {
-                        // JSON 直出被截断时改走网页，和前台加载同一套兜底
+                        // 解析失败（响应被截断、字段缺失等）统一转成 ServerException 改走网页，
+                        // 和前台加载同一套兜底
                         if (!viaHtml && t instanceof ServerException) {
                             fetchPageForCacheInternal(param, callBack, ATTEMPT_HTML);
                         } else {
-                            callBack.onError(t.getMessage(), t);
+                            // 文案统一走归一化：断网时 UnknownHostException.getMessage() 是英文原文，
+                            // 直接上屏会变成 “Unable to resolve host ...”
+                            callBack.onError(ErrorConvertFactory.getErrorMessage(t), t);
                         }
                     }
                 });
@@ -351,10 +363,14 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
     }
 
     /**
-     * 诊断（样本收集期保留，攒够样本后再删）：把服务端返回原文与解析异常落盘，便于分析"为什么走 WebView 兜底"。
+     * 诊断：把服务端返回原文与解析异常落盘，便于分析"为什么走 WebView 兜底"。
      * 数据写在应用外部目录 diag/ 下，可直接用 adb 读取；只保留最近 50 个 dump 文件。
+     * 只在可调试构建启用，release 包不写这类文件。
      */
     private void writeDiag(String name, String url, String body, Throwable t) {
+        if (!RetrofitHelper.isNetDiagEnabled()) {
+            return;
+        }
         try {
             File diagDir = new File(ContextUtils.getContext().getExternalFilesDir(null), "diag");
             if (!diagDir.exists() && !diagDir.mkdirs()) {

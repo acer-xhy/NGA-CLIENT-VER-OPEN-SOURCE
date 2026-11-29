@@ -62,8 +62,13 @@ public class TopicListModel extends BaseModel implements TopicListContract.Model
     public void loadCache(OnHttpCallBack<TopicListInfo> callBack) {
         Observable.create((ObservableOnSubscribe<TopicListInfo>) emitter -> {
             TopicListInfo listInfo = new TopicListInfo();
+            String uid = AccountDataScope.INSTANCE.currentUid();
+            // 早期浏览入库没写发帖人/最后回复人，列表里这两栏是空的；先从已存楼层补一下再读，
+            // 补的只是空值，跑多少次结果都一样
+            CacheDatabase.getInstance().cacheDao().backfillTopicAuthor(uid);
+            CacheDatabase.getInstance().cacheDao().backfillTopicLastPoster(uid);
             List<CacheTopicEntity> topics = CacheDatabase.getInstance().cacheDao()
-                    .loadTopics(AccountDataScope.INSTANCE.currentUid());
+                    .loadTopics(uid);
             for (CacheTopicEntity topic : topics) {
                 listInfo.addThreadPage(CacheEntityMapper.INSTANCE.toPageInfo(topic));
             }

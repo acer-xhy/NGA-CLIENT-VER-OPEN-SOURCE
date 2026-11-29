@@ -196,13 +196,19 @@ jobs:
           set -euo pipefail
           ARGS=("$GITHUB_REF_NAME" "$APK" --verify-tag --title "NGA ${VERSION}")
           # 版本说明优先用仓库里手写的文件（中文段会被客户端 update.json 原样展示），
-          # 没有对应文件时才回退 GitHub 自动生成的 PR/提交摘要
-          NOTES=$(ls 版本说明_"${VERSION}"_*.md 2>/dev/null | head -1 || true)
+          # 统一放在 publish/ 下；根目录保留一次兜底查找，兼容早期 tag 和临时放置
+          NOTES=$(ls publish/版本说明_"${VERSION}"_*.md 2>/dev/null | head -1 || true)
+          if [ -z "$NOTES" ]; then
+            NOTES=$(ls 版本说明_"${VERSION}"_*.md 2>/dev/null | head -1 || true)
+            if [ -n "$NOTES" ]; then
+              echo "::notice::版本说明在仓库根目录，建议移到 publish/"
+            fi
+          fi
           if [ -n "$NOTES" ]; then
             echo "使用版本说明文件：$NOTES"
             ARGS+=(--notes-file "$NOTES")
           else
-            echo "::warning::未找到 版本说明_${VERSION}_*.md，回退 --generate-notes"
+            echo "::warning::未找到 publish/版本说明_${VERSION}_*.md，回退 --generate-notes"
             ARGS+=(--generate-notes)
           fi
           # 注意：set -e 下不能用 "[ cond ] && cmd"，条件为假会让整个 step 退出，必须用 if

@@ -17,6 +17,7 @@ import gov.anzong.androidnga.base.util.ThreadUtils;
 import gov.anzong.androidnga.base.util.ToastUtils;
 import gov.anzong.androidnga.db.cache.CacheStorageRepository;
 import gov.anzong.androidnga.db.cache.CacheStorageStats;
+import gov.anzong.androidnga.gallery.GlideCacheGalleryActivity;
 import gov.anzong.androidnga.ui.fragment.BasePreferenceFragment;
 import gov.anzong.androidnga.util.GlideCacheConfig;
 import sp.phone.common.UpdateChecker;
@@ -35,6 +36,8 @@ public class CacheManagementFragment extends BasePreferenceFragment {
     private static final String KEY_DATABASE_POST = "cache_database_post";
 
     private static final String KEY_IMAGE = "cache_image";
+
+    private static final String KEY_IMAGE_GALLERY = "cache_image_gallery";
 
     private static final String KEY_IMAGE_LIMIT = "cache_image_limit";
 
@@ -81,6 +84,14 @@ public class CacheManagementFragment extends BasePreferenceFragment {
         if (image != null) {
             image.setOnPreferenceClickListener(preference -> {
                 showClearImageDialog();
+                return true;
+            });
+        }
+
+        Preference imageGallery = findPreference(KEY_IMAGE_GALLERY);
+        if (imageGallery != null) {
+            imageGallery.setOnPreferenceClickListener(preference -> {
+                startActivity(new Intent(getActivity(), GlideCacheGalleryActivity.class));
                 return true;
             });
         }
@@ -179,10 +190,11 @@ public class CacheManagementFragment extends BasePreferenceFragment {
 
     private void showClearPostDialog() {
         AlertDialogFragment dialogFragment = AlertDialogFragment.create(
-                "清理帖子缓存数据",
-                "将删除本地缓存库中的楼层正文（cache_post），并压缩数据库文件。"
-                        + "缓存列表、阅读进度、账号、收藏和浏览历史不受影响；"
-                        + "再次打开帖子会重新下载，清理后无法离线查看已缓存的正文。");
+                "清理帖子数据",
+                "将清空本地缓存库中的全部帖子数据：楼层正文（cache_post）、页信息（cache_page）、"
+                        + "帖子列表与阅读进度（cache_topic），并压缩数据库文件。"
+                        + "账号、收藏、版面列表不受影响；清理后「我的缓存」会变空，"
+                        + "再次打开帖子会重新下载，清理前缓存的正文无法再离线查看。");
         dialogFragment.setPositiveClickListener((dialog, which) -> clearPostCache());
         dialogFragment.show(getParentFragmentManager(), "clear_post_cache");
     }
@@ -262,6 +274,7 @@ public class CacheManagementFragment extends BasePreferenceFragment {
         setSummary(KEY_DATABASE, "正在统计…");
         setSummary(KEY_DATABASE_POST, "正在统计…");
         setSummary(KEY_IMAGE, "正在统计…");
+        setSummary(KEY_IMAGE_GALLERY, "正在统计…");
         setSummary(KEY_IMAGE_LIMIT, "正在读取…");
         setSummary(KEY_WEBVIEW, "正在统计…");
         setSummary(KEY_WEBVIEW_DATA, "正在统计…");
@@ -282,9 +295,10 @@ public class CacheManagementFragment extends BasePreferenceFragment {
                 + " · " + stats.getDatabaseCount() + " 个库"
                 + " · " + stats.getTableCount() + " 张表"
                 + " · 点击查看详情");
-        setSummary(KEY_DATABASE_POST, stats.getPostCacheRows() + " 行 · "
+        setSummary(KEY_DATABASE_POST, "楼层 " + stats.getPostCacheRows() + " 行 · "
                 + format(stats.getPostCacheBytes()) + " · 点击清理");
         setSummary(KEY_IMAGE, format(stats.getImageBytes()) + " · 点击清理");
+        setSummary(KEY_IMAGE_GALLERY, "共 " + stats.getGlideFileCount() + " 张 · 点击查看");
         updateImageLimitSummary(stats.getImageBytes());
         setSummary(KEY_WEBVIEW, format(stats.getWebViewCacheBytes())
                 + " · 网页缓存 · 点击清理");
@@ -332,15 +346,15 @@ public class CacheManagementFragment extends BasePreferenceFragment {
             return;
         }
         final Context appContext = context.getApplicationContext();
-        ToastUtils.info("正在清理帖子缓存…");
+        ToastUtils.info("正在清理帖子数据…");
         ThreadUtils.postOnSubThread(() -> {
             boolean success = CacheStorageRepository.INSTANCE.clearPostCache(appContext);
             ThreadUtils.postOnMainThread(() -> {
                 if (isAdded()) {
                     if (success) {
-                        ToastUtils.success("帖子缓存已清理");
+                        ToastUtils.success("帖子数据已清理");
                     } else {
-                        ToastUtils.error("帖子缓存清理失败，请稍后重试");
+                        ToastUtils.error("帖子数据清理失败，请稍后重试");
                     }
                     loadStats();
                 }
@@ -465,3 +479,4 @@ public class CacheManagementFragment extends BasePreferenceFragment {
         });
     }
 }
+

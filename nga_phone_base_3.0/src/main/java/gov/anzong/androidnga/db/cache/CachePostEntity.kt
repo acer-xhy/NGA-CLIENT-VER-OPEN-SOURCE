@@ -10,9 +10,13 @@ import androidx.room.Entity
  * 头像 [avatarUrl]、楼层图 [imageUrlListJson]、附件 [attachInfoJson] 也全是地址字符串，
  * 不落任何图片二进制，缓存体积只跟文字量有关。
  *
- * 主键是 uid + pid：同一楼层的正文按账号各存一份，删一个账号的缓存不会动到另一个账号。
+ * 主键是 uid + tid + pid：同一楼层的正文按账号各存一份，删一个账号的缓存不会动到另一个账号。
+ *
+ * tid 必须进主键。服务端给的主楼 pid 恒为 0（见 `read.php?__output=8` 的 `"pid":0,"lou":0`），
+ * 只按 uid + pid 做主键时全站所有帖子的主楼共用一行，后浏览的帖子会把上一帖的主楼整行顶掉，
+ * 合并规则还会把被顶掉那份正文写进 previousHtml，界面上就出现「另一帖的正文」。
  */
-@Entity(tableName = "cache_post", primaryKeys = ["uid", "pid"])
+@Entity(tableName = "cache_post", primaryKeys = ["uid", "tid", "pid"])
 data class CachePostEntity(
     /** 数据归属账号 */
     val uid: String,
@@ -57,5 +61,15 @@ data class CachePostEntity(
     val previousRawContent: String? = null,
     /** 云端已删除：本地仍保留这一楼，只在界面上标注 */
     @ColumnInfo(defaultValue = "0")
-    val remoteDeleted: Boolean = false
+    val remoteDeleted: Boolean = false,
+    /**
+     * 正文归一化后的 SHA-256（见 [ContentNormalizer]）。
+     *
+     * 判断「这一楼有没有被改过」只比这个值，不再比 formatHtml——后者带夜间模式、
+     * 图片开关、签名、域名等本地配置，换个设置就整篇「变了」。
+     */
+    val contentHash: String? = null,
+    /** 最近一次从云端确认这一楼的时间；0 表示还是首次写入、没核对过 */
+    @ColumnInfo(defaultValue = "0")
+    val verifiedAt: Long = 0
 )

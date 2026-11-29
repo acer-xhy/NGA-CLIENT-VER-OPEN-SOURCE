@@ -29,14 +29,20 @@ object CacheEntityMerger {
             topicMisc = new.topicMisc.ifBlank(old.topicMisc),
             position = new.position.ifZero(old.position),
             pageCount = maxOf(old.pageCount, new.pageCount),
-            // 浏览写入不能把「主动缓存」标记冲掉
+            // 一旦按已缓存入库就不再退回「未缓存」状态
             isCached = old.isCached || new.isCached,
             // 浏览写入的进度字段都是 0，用旧值兜住；真实进度由 saveReadProgress 走 UPDATE 写
             readPage = new.readPage.ifZero(old.readPage),
             readIndex = new.readIndex.ifZero(old.readIndex),
             readFloor = new.readFloor.ifZero(old.readFloor),
             readRows = maxOf(old.readRows, new.readRows),
-            readAt = maxOf(old.readAt, new.readAt)
+            readAt = maxOf(old.readAt, new.readAt),
+            // 浏览写入不带这些对账字段（都是 0），用旧值兜住，别把上次核对的基线冲掉
+            remoteRows = new.remoteRows.ifZero(old.remoteRows),
+            remoteLastModify = new.remoteLastModify.ifZero(old.remoteLastModify),
+            remoteLastPost = new.remoteLastPost.ifZero(old.remoteLastPost),
+            pageCapacity = new.pageCapacity.ifZero(old.pageCapacity),
+            lastCheckedAt = maxOf(old.lastCheckedAt, new.lastCheckedAt)
         )
     }
 
@@ -47,17 +53,40 @@ object CacheEntityMerger {
         return new.copy(
             // 服务端删楼会让 totalRows 变小，保留较大的值，避免分页信息倒退
             totalRows = maxOf(old.totalRows, new.totalRows),
-            attachHost = new.attachHost.ifBlank(old.attachHost)
+            attachHost = new.attachHost.ifBlank(old.attachHost),
+            // lou 区间由页码和页容量决定，新值就是本次请求算出来的，直接用；
+            // 只有 0（拿不到可信总位置数）时才退回旧区间
+            louStart = new.louStart.ifZero(old.louStart),
+            louEnd = new.louEnd.ifZero(old.louEnd),
+            expectedCount = new.expectedCount.ifZero(old.expectedCount),
+            returnedCount = new.returnedCount.ifZero(old.returnedCount),
+            verifiedAt = maxOf(old.verifiedAt, new.verifiedAt)
         )
     }
 
     fun mergePost(old: CachePostEntity?, new: CachePostEntity): CachePostEntity {
-        if (old == null || old.uid != new.uid) {
+        // tid 不同说明拿到的根本不是同一帖的同一楼（主楼 pid 恒为 0，最容易在这里串），
+        // 不能把旧正文当成「这一楼的改动前内容」，直接按新行处理
+        if (old == null || old.uid != new.uid || old.tid != new.tid) {
             return new
         }
-        // 云端改过正文：把改动前的那份留到 previousHtml，新正文照常写入
-        val htmlChanged = !new.formatHtml.isNullOrBlank() && !old.formatHtml.isNullOrBlank()
-                && new.formatHtml != old.formatHtml
+        // 云端改过正文：只比服务端原文的归一化哈希。
+        // 以前比 formatHtml，但它是按本地配置渲染出来的（夜间模式、图片开关、签名、域名、
+        // 表情尺寸、本地黑名单都编进模板），同一楼换个设置就整篇「变了」，实测误报率超过 90%。
+        val newHash = new.contentHash ?: ContentNormalizer.hash(new.rawContent)
+        val oldHash = old.contentHash ?: ContentNormalizer.hash(old.rawContent)
+        // 任一方拿不到原文时不判变更：字段缺失不等于这一楼被清空
+        val contentChanged = newHash != null && oldHash != null && newHash != oldHash
+
+        val mergedRaw = new.rawContent.ifBlank(old.rawContent)
+        val previousRaw = if (contentChanged) old.rawContent else (new.previousRawContent ?: old.previousRawContent)
+        val previousHtmlValue = if (contentChanged) old.formatHtml else (new.previousHtml ?: old.previousHtml)
+        // 以前拿 formatHtml 当判据，写进过一批「跟当前正文其实一样」的快照：
+        // 光是网页通道的 \n 和 App 通道的 <br/> 差一点，就足够让整页楼层都被标成「已修改」。
+        // 这些快照不是真正的改动前内容，合并时顺手清掉，别让界面一直误标。
+        val staleSnapshot = previousRaw != null &&
+                ContentNormalizer.normalize(previousRaw) == ContentNormalizer.normalize(mergedRaw)
+
         return new.copy(
             fid = new.fid.ifZero(old.fid),
             author = new.author.ifBlank(old.author),
@@ -82,9 +111,12 @@ object CacheEntityMerger {
             // 楼中楼整体返回，本次为空说明没解析到，保留旧的
             commentsJson = if (new.commentsJson.isNullOrBlank()) old.commentsJson else new.commentsJson,
             attachInfoJson = if (new.attachInfoJson.isNullOrBlank()) old.attachInfoJson else new.attachInfoJson,
-            // 改动前的内容留档，界面在旁边标注「原数据」；没改动就沿用已有的快照
-            previousHtml = if (htmlChanged) old.formatHtml else (new.previousHtml ?: old.previousHtml),
-            previousRawContent = if (htmlChanged) old.rawContent else (new.previousRawContent ?: old.previousRawContent),
+            // 改动前的内容留档，界面在旁边标注「原数据」；没改动就沿用已有的快照。
+            // previousRawContent 是新加的、按原文存，换主题也不影响看「以前写了什么」。
+            previousHtml = if (staleSnapshot) null else previousHtmlValue,
+            previousRawContent = if (staleSnapshot) null else previousRaw,
+            contentHash = newHash ?: oldHash,
+            verifiedAt = maxOf(old.verifiedAt, new.verifiedAt),
             // 这次请求里又出现了，说明云端没删，清掉删除标记
             remoteDeleted = false
         )

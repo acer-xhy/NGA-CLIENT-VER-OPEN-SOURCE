@@ -47,6 +47,9 @@ class ThreadInfoParse() {
             basicInfo = parseBasicInfo(threadBean?.__GLOBAL)
             pageInfo = parsePageInfo(threadBean?.__T)
             totalRows = threadBean?.__ROWS ?: 0
+            returnedRows = threadBean?.__R__ROWS ?: 0
+            pageCapacity = threadBean?.__R__ROWS_PAGE ?: 0
+            rowsTrusted = true
             postInfoList =
                 parsePostInfoList(
                     threadBean!!.__R,
@@ -138,8 +141,18 @@ class ThreadInfoParse() {
             tid = pageBean.tid
             fid = pageBean.fid
             authorId = pageBean.authorid
+            // 缓存列表要按发帖人/最后回复人/发帖时间显示，跟普通帖子列表同一套字段，__T 里都有
+            author = pageBean.author
+            lastPoster = pageBean.lastposter
+            postDate = pageBean.postdate
+            type = pageBean.type
+            topicMisc = pageBean.topic_misc
             replies = pageBean.replies
             subject = pageBean.subject
+            // 这三个是帖子级别的版本信号，同一帖任何一页返回都一样，用来判断「整帖有没有变过」
+            lastModify = pageBean.lastmodify
+            lastPost = pageBean.lastpost
+            thisVisitRows = pageBean.this_visit_rows
         }
     }
 

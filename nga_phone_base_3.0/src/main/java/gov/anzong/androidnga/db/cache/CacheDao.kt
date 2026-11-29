@@ -16,14 +16,48 @@ import androidx.room.Transaction
 interface CacheDao {
 
     /**
-     * 缓存列表：只取当前账号主动缓存的帖子（浏览过的帖子也会入库，但 isCached 为 false，不进列表）。
-     * 最近缓存的排前面。
+     * 我的缓存列表：当前账号下所有落过库的帖子。
+     *
+     * 浏览一页和主动缓存一页走的是同一套落库逻辑（见 [ArticleBrowseStore.persist]），
+     * 都按「已缓存」入库，所以这里只按最近写入时间倒序，不再按 isCached 分组。
      */
-    @Query("SELECT * FROM cache_topic WHERE uid = :uid AND isCached = 1 ORDER BY updatedAt DESC")
+    @Query("SELECT * FROM cache_topic WHERE uid = :uid ORDER BY updatedAt DESC")
     fun loadTopics(uid: String): List<CacheTopicEntity>
 
     @Query("SELECT * FROM cache_topic WHERE uid = :uid AND tid = :tid")
     fun loadTopic(uid: String, tid: Int): CacheTopicEntity?
+
+    /**
+     * 把老数据缺的「发帖人」补回来。
+     *
+     * 早期浏览入库只写了 tid / 主题 / 回复数，`__T` 里的 author 没落库，列表里发帖人那栏是空的。
+     * 发帖人就是已缓存楼层里 lou 最小的那一楼的作者（主楼），这里只补空值，跑多少次都一样。
+     */
+    @Query(
+        "UPDATE cache_topic SET author = " +
+                "(SELECT p.author FROM cache_post p " +
+                "WHERE p.uid = cache_topic.uid AND p.tid = cache_topic.tid " +
+                "ORDER BY p.page ASC, p.lou ASC LIMIT 1) " +
+                "WHERE uid = :uid AND (author IS NULL OR author = '')"
+    )
+    fun backfillTopicAuthor(uid: String)
+
+    /**
+     * 把老数据缺的「最后回复人」补回来。
+     *
+     * 只在整帖最后一页确实缓存过时补：拿最后一页最后那一楼的作者。
+     * 没缓存到结尾就查不到真正的最后回复人，宁可留空也不拿中间某楼冒充。
+     */
+    @Query(
+        "UPDATE cache_topic SET lastPoster = " +
+                "(SELECT p.author FROM cache_post p " +
+                "WHERE p.uid = cache_topic.uid AND p.tid = cache_topic.tid " +
+                "ORDER BY p.page DESC, p.lou DESC LIMIT 1) " +
+                "WHERE uid = :uid AND (lastPoster IS NULL OR lastPoster = '') " +
+                "AND (SELECT MAX(p.page) FROM cache_post p " +
+                "WHERE p.uid = cache_topic.uid AND p.tid = cache_topic.tid) = pageCount"
+    )
+    fun backfillTopicLastPoster(uid: String)
 
     /** 列表页批量取阅读进度，一次查完，避免逐条查库 */
     @Query("SELECT * FROM cache_topic WHERE uid = :uid AND tid IN (:tids)")
@@ -40,9 +74,23 @@ interface CacheDao {
     @Query("SELECT * FROM cache_post WHERE uid = :uid AND tid = :tid AND page = :page ORDER BY lou ASC")
     fun loadPosts(uid: String, tid: Int, page: Int): List<CachePostEntity>
 
-    /** 按 pid 批量取已有楼层，用于「只增不减」的字段合并 */
-    @Query("SELECT * FROM cache_post WHERE uid = :uid AND pid IN (:pids)")
-    fun loadPostsByPid(uid: String, pids: List<Int>): List<CachePostEntity>
+    /**
+     * 某帖本地实际缓存了多少楼。
+     *
+     * 注意别拿 cache_topic.remoteRows 当这个数：那是服务端给的楼层位置总数，
+     * 一个帖只缓存了前两页时它照样是 45，拿它当「本地有多少」会把缺页藏起来。
+     */
+    @Query("SELECT COUNT(*) FROM cache_post WHERE uid = :uid AND tid = :tid")
+    fun countPosts(uid: String, tid: Int): Int
+
+    /**
+     * 按 pid 批量取已有楼层，用于「只增不减」的字段合并。
+     *
+     * 必须带 tid：主楼的 pid 在服务端恒为 0，不带 tid 时会把别的帖子的主楼当成「这一楼的历史数据」，
+     * 正文一变就把别帖的正文写进 previousHtml。
+     */
+    @Query("SELECT * FROM cache_post WHERE uid = :uid AND tid = :tid AND pid IN (:pids)")
+    fun loadPostsByPid(uid: String, tid: Int, pids: List<Int>): List<CachePostEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun upsertTopic(topic: CacheTopicEntity)
@@ -56,9 +104,30 @@ interface CacheDao {
     @Query("DELETE FROM cache_post WHERE uid = :uid AND tid = :tid")
     fun deletePostsByTopic(uid: String, tid: Int)
 
-    /** 缓存管理里的「清理帖子缓存」：只删楼层正文，保留缓存列表、阅读进度和页信息。 */
+    /** 缓存管理里的「清理帖子数据」：楼层正文、页信息、帖子索引（含阅读进度）一起清空 */
     @Query("DELETE FROM cache_post")
     fun clearAllPosts(): Int
+
+    @Query("DELETE FROM cache_page")
+    fun clearAllPages(): Int
+
+    @Query("DELETE FROM cache_topic")
+    fun clearAllTopics(): Int
+
+    /**
+     * 清空缓存库里的全部帖子数据，三张表一次清完。
+     *
+     * 楼层存在帖子索引上（阅读进度也挂在 cache_topic），只清 cache_post 会留下
+     * 「缓存列表还在、点进去是空页」的半截状态，所以清理入口一律走这一个事务。
+     * 不按 uid 过滤：这是整库清理，同一台设备上所有账号的帖子数据都会被清掉。
+     */
+    @Transaction
+    fun clearAllTopicData(): Int {
+        val posts = clearAllPosts()
+        clearAllPages()
+        clearAllTopics()
+        return posts
+    }
 
     @Query("DELETE FROM cache_page WHERE uid = :uid AND tid = :tid")
     fun deletePagesByTopic(uid: String, tid: Int)
@@ -80,10 +149,9 @@ interface CacheDao {
      * - 唯一真正删除的入口是 [removeTopic]，只由用户手动删除缓存触发
      *
      * @param markDeleted 是否比对「删除」。true 的语义是：
-     *                    这一页是完整整页数据，库里原本就有、但这次整页里没返回的楼层，
-     *                    才补上 remoteDeleted 标记；新写进去的楼层不会被标。
-     *                    普通浏览传 true；批量缓存的首次完整写入传 false（冻结语义，不做差异判定）。
-     *                    返回条数不满一页（截断/半页）时调用方应传 false，避免误标。
+     *                    拿本次返回的 lou 列表当准，库里此前入库、这次却没返回的那个 lou 才标 remoteDeleted；
+     *                    本次新写进去的楼层不会被标。
+     *                    普通浏览、逐页核对传 true；批量缓存的首次完整写入传 false（冻结语义，不做差异判定）。
      */
     @Transaction
     fun savePage(
@@ -96,26 +164,84 @@ interface CacheDao {
         upsertTopic(CacheEntityMerger.mergeTopic(loadTopic(uid, topic.tid), topic))
         upsertPages(listOf(CacheEntityMerger.mergePage(loadPage(uid, page.tid, page.page), page)))
         if (posts.isNotEmpty()) {
-            val oldPosts = loadPostsByPid(uid, posts.map { it.pid }).associateBy { it.pid }
+            val oldPosts = loadPostsByPid(uid, page.tid, posts.map { it.pid }).associateBy { it.pid }
             upsertPosts(posts.map { CacheEntityMerger.mergePost(oldPosts[it.pid], it) })
             if (markDeleted) {
-                // 先 upsert 再比对：本次写入的 pid 已在列表里，NOT IN 只会命中「此前入库、本次缺席」的旧行
-                markMissingDeleted(uid, page.tid, page.page, posts.map { it.pid })
+                // 先 upsert 再比对：本次写入的 pid 已在列表里，NOT IN 只会命中「此前入库、本次缺席」的旧行。
+                // 判定口径是 lou 区间：这一页本该覆盖 louStart..louEnd，返回里缺了哪个 lou，
+                // 对应的旧行就是「服务端已经没有了」。不再要求「本页必须满 20 条」——
+                // 实测真实帖子里缺楼的页只有 18/19 条，按满 20 条判断会整页跳过比对，导致漏标。
+                markMissingDeletedByLou(uid, page.tid, page.page, posts.map { it.lou })
             }
         }
     }
 
     /**
-     * 把「已经入库、但这一次完整整页请求里没再出现」的楼层标成「云端已删除」。
+     * 把「这一页 lou 区间里应该有、这一次却没返回」的楼层标成「云端已不存在」。
      *
-     * 只作用于当前账号、库里已有的行：新插入的楼层 pid 必在 :pids 里，不会被命中；
-     * 不删行、不清正文，界面继续展示历史内容并加标注。
+     * 与上一版按 pid 比对的区别：
+     * - 旧版按 pid 比对，必须整页 20 条才敢用；遇到缺楼的页（18/19 条）整页跳过，删楼永远标不出来
+     * - 新版按 lou 比对，lou 是帖子内的原始楼层位置、删楼不会让它前移，所以少几条也能精确算出缺哪几层
+     *
+     * 只作用于当前账号、库里已有的行；不删行、不清正文，界面继续展示历史内容并加标注。
+     * 同一 lou 只会属于本页（分页按 lou 区间切），所以 page 条件足够，不会误伤别的页。
      */
     @Query(
         "UPDATE cache_post SET remoteDeleted = 1 " +
-                "WHERE uid = :uid AND tid = :tid AND page = :page AND pid NOT IN (:pids)"
+                "WHERE uid = :uid AND tid = :tid AND page = :page AND lou NOT IN (:lous)"
     )
-    fun markMissingDeleted(uid: String, tid: Int, page: Int, pids: List<Int>)
+    fun markMissingDeletedByLouRaw(uid: String, tid: Int, page: Int, lous: List<Int>)
+
+    /** [markMissingDeletedByLouRaw] 的空列表保护：空 lous 会拼出无效的 NOT IN 条件 */
+    @Transaction
+    fun markMissingDeletedByLou(uid: String, tid: Int, page: Int, lous: List<Int>) {
+        if (lous.isEmpty()) {
+            return
+        }
+        markMissingDeletedByLouRaw(uid, tid, page, lous)
+    }
+
+    /**
+     * 记下这次核对到的帖子级版本信号。
+     *
+     * 这是「点开缓存帖只发 1 个请求就知道整帖有没有变」的落地：下次进来比对
+     * remoteRows（有没有新楼）、remoteLastPost（有没有新回复）、remoteLastModify（整帖有没有被改过）。
+     * 写入时机只有真正拿到服务端响应那次，浏览留存不带这些值，不会误更新。
+     */
+    @Query(
+        "UPDATE cache_topic SET remoteRows = :rows, remoteLastModify = :lastModify, " +
+                "remoteLastPost = :lastPost, pageCapacity = :capacity, lastCheckedAt = :checkedAt " +
+                "WHERE uid = :uid AND tid = :tid"
+    )
+    fun updateRemoteHeader(
+        uid: String,
+        tid: Int,
+        rows: Int,
+        lastModify: Int,
+        lastPost: Int,
+        capacity: Int,
+        checkedAt: Long
+    )
+
+    /**
+     * 核对的响应里本来就带着发帖人 / 最后回复人 / 发帖时间，
+     * 顺手把库里空着的补上——老数据从「我的缓存」进一次帖就能补齐，不用再走一遍正常浏览。
+     * 只填空值，已有值一律不动。
+     */
+    @Query(
+        "UPDATE cache_topic SET " +
+                "author = CASE WHEN (author IS NULL OR author = '') THEN :author ELSE author END, " +
+                "lastPoster = CASE WHEN (lastPoster IS NULL OR lastPoster = '') THEN :lastPoster ELSE lastPoster END, " +
+                "postDate = CASE WHEN postDate = 0 THEN :postDate ELSE postDate END " +
+                "WHERE uid = :uid AND tid = :tid"
+    )
+    fun fillTopicHeaderMeta(
+        uid: String,
+        tid: Int,
+        author: String?,
+        lastPoster: String?,
+        postDate: Int
+    )
 
     /**
      * 末页追加：已存在的 pid 一律跳过，不更新正文，只把新楼层写进去。
@@ -133,11 +259,36 @@ interface CacheDao {
         }
     }
 
+    /**
+     * 缓存任务收尾时按已知的 __ROWS 与页容量回写这一页的 lou 区间。
+     *
+     * 为什么单独开这个方法：已经缓存满的页在补缓存时会被冻结、不会重新请求，
+     * 它的 louStart/louEnd 就一直是迁移前的 0，事后想按区间核对删楼就没有依据。
+     *
+     * 不动 returnedCount：那一列是「上次请求这一页时服务端实际返回了几条」，
+     * 只在真正请求过该页时才有意义，这里没请求就保持原值。
+     */
+    @Query(
+        "UPDATE cache_page SET totalRows = :totalRows, louStart = :start, louEnd = :end, " +
+                "expectedCount = :expected, verifiedAt = :time " +
+                "WHERE uid = :uid AND tid = :tid AND page = :page"
+    )
+    fun updatePageRange(
+        uid: String,
+        tid: Int,
+        page: Int,
+        totalRows: Int,
+        start: Int,
+        end: Int,
+        expected: Int,
+        time: Long
+    )
+
     /** 缓存结束后按实际页数覆盖 pageCount（merge 规则是取较大值，这里需要真实值） */
     @Query("UPDATE cache_topic SET pageCount = :count WHERE uid = :uid AND tid = :tid")
     fun updatePageCount(uid: String, tid: Int, count: Int)
 
-    /** 用户手动缓存某帖时，把浏览留存的行升级为「我的缓存」 */
+    /** 兼容旧数据：把历史上按「浏览留存」写入的行标成已缓存（新数据入库时已经是 1） */
     @Query("UPDATE cache_topic SET isCached = 1 WHERE uid = :uid AND tid = :tid")
     fun markCached(uid: String, tid: Int)
 

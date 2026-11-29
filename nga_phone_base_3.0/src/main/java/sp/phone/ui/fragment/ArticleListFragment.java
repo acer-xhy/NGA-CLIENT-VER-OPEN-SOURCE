@@ -64,6 +64,12 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
 
     private ArticleListAdapter mArticleAdapter;
 
+    /** 等正文首帧再撤 loading 的超时兜底，超过这个时间没等到就直接撤 */
+    private static final long REVEAL_TIMEOUT_MS = 800;
+
+    /** 待执行/已挂起的「首帧到了就撤 loading」任务，撤掉 loading 时要记得取消 */
+    private Runnable mRevealOnFirstFrame;
+
     protected ArticleListParam mRequestParam;
 
     /** 当前页的数据，阅读进度与滚动条都要按楼层号定位 */
@@ -157,7 +163,9 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
                             .withString("title", StringUtils.unEscapeHtml(row.subject))
                             .withString("action", "modify")
                             .withString("prefix", StringUtils.unEscapeHtml(StringUtils.removeBrTag(row.rawContent)))
-                            .navigation(getActivity(), ActivityUtils.REQUEST_CODE_LOGIN);
+                            // 用回帖那套请求码：ArticleTabFragment 收到 RESULT_OK 才会让当前页重取，
+                            // 这边原来传的是 REQUEST_CODE_LOGIN，回来后没有任何一处处理，页面停在旧内容
+                            .navigation(getActivity(), ActivityUtils.REQUEST_CODE_TOPIC_POST);
                 }
             } else if (itemId == R.id.menu_post_comment) {
                 mPresenter.postComment(mRequestParam, row);
@@ -427,8 +435,21 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
         }
 
         mThreadInfo = data;
+        if (mLoadingView != null && mLoadingView.isShown()) {
+            // 缓存先上屏时先别撤 loading：等第一屏正文 WebView 真正画出内容再撤。
+            // 正文是 WebView 渲染的，从绑上到首帧要 150~470ms，直接撤遮罩就会看到
+            // 楼层骨架已经在了、正文区还是空白，然后内容突然填上——就是"闪一下"。
+            mRevealOnFirstFrame = () -> {
+                if (mLoadingView != null && mLoadingView.isShown()) {
+                    hideLoadingView();
+                }
+            };
+            mArticleAdapter.setOnFirstContentReady(mRevealOnFirstFrame);
+            // 兜底：整页都是纯文本（没有 WebView）、或首帧回调没来，也不能一直转圈
+            mListView.removeCallbacks(mRevealOnFirstFrame);
+            mListView.postDelayed(mRevealOnFirstFrame, REVEAL_TIMEOUT_MS);
+        }
         mArticleAdapter.setData(data);
-        mArticleAdapter.notifyDataSetChanged();
         restoreProgressIfNeeded();
     }
 
@@ -564,6 +585,13 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
     public void hideLoadingView() {
         mLoadingView.setVisibility(View.GONE);
         mSwipeRefreshLayout.setVisibility(View.VISIBLE);
+        if (mRevealOnFirstFrame != null) {
+            mListView.removeCallbacks(mRevealOnFirstFrame);
+            mRevealOnFirstFrame = null;
+        }
+        if (mArticleAdapter != null) {
+            mArticleAdapter.setOnFirstContentReady(null);
+        }
     }
 
     interface OnTopicMenuItemClickListener extends PopupMenu.OnMenuItemClickListener {
