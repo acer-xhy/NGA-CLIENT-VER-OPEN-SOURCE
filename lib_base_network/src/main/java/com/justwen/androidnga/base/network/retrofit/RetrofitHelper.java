@@ -2,6 +2,7 @@ package com.justwen.androidnga.base.network.retrofit;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.text.TextUtils;
 import android.webkit.WebSettings;
 
@@ -34,6 +35,9 @@ import retrofit2.adapter.rxjava2.RxJava2CallAdapterFactory;
 public class RetrofitHelper {
 
     private Retrofit mRetrofit;
+
+    /** 诊断开关的手动覆盖值，null 表示跟随构建类型 */
+    private static volatile Boolean sNetDiagOverride;
 
     /**
      * 每次请求都新建连接的 RetrofitService（连接池空闲连接数为 0）。
@@ -149,25 +153,53 @@ public class RetrofitHelper {
             Logger.d(request.toString());
             return chain.proceed(request);
         });
-        // 临时诊断：记录最终发出的完整请求行/请求头，以及响应行/响应头（Cookie 只记录长度，不落明文）
-        builder.addInterceptor(chain -> {
-            Request request = chain.request();
-            long start = System.currentTimeMillis();
-            try {
-                Response response = chain.proceed(request);
-                Response dumped = dumpNetwork(request, response, null, System.currentTimeMillis() - start);
-                // dumpNetwork 会把 body 读一遍再重建回来，这里必须用重建后的那份给下游
-                return dumped != null ? dumped : response;
-            } catch (Throwable t) {
-                dumpNetwork(request, null, t, System.currentTimeMillis() - start);
-                throw t;
-            }
-        });
+        // 网络诊断：记录最终发出的请求行/请求头与响应行/响应头，请求头按原样落盘，含 Cookie 明文。
+        // 只在可调试构建启用，release 包不加载这段拦截器，避免把登录态与正文写进用户手机。
+        if (isNetDiagEnabled()) {
+            builder.addInterceptor(chain -> {
+                Request request = chain.request();
+                long start = System.currentTimeMillis();
+                try {
+                    Response response = chain.proceed(request);
+                    Response dumped = dumpNetwork(request, response, null, System.currentTimeMillis() - start);
+                    // dumpNetwork 会把 body 读一遍再重建回来，这里必须用重建后的那份给下游
+                    return dumped != null ? dumped : response;
+                } catch (Throwable t) {
+                    dumpNetwork(request, null, t, System.currentTimeMillis() - start);
+                    throw t;
+                }
+            });
+        }
         return builder;
     }
 
     /**
-     * 诊断（样本收集期保留，攒够样本后再关）：把 App 真实发出的请求与收到的响应落盘。
+     * 网络诊断是否启用。默认跟随构建类型：debug 包开启，release 包关闭。
+     * 需要在正式包上临时抓包时，调用 {@link #setNetDiagEnabled(Boolean)} 强制打开，
+     * 排查完必须改回 null，否则会跟着发出去。
+     */
+    public static boolean isNetDiagEnabled() {
+        if (sNetDiagOverride != null) {
+            return sNetDiagOverride;
+        }
+        try {
+            return (ContextUtils.getContext().getApplicationInfo().flags
+                    & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * 手动覆盖诊断开关，null 表示跟随构建类型。
+     */
+    public static void setNetDiagEnabled(Boolean enabled) {
+        sNetDiagOverride = enabled;
+    }
+
+    /**
+     * 诊断：把 App 真实发出的请求与收到的响应落盘，用于核对接口字段含义。
+     * 只在可调试构建启用，release 包不会写这类文件。
      *
      * 现在连响应体一起存：分析「__ROWS / __R__ROWS / __R__ROWS_PAGE / lastmodify / lastpost / lou 缺口」
      * 这些字段的真实含义，必须拿到原始 JSON 才能逐项核对。
@@ -232,7 +264,7 @@ public class RetrofitHelper {
             sb.append("REQUEST ").append(request.method()).append(' ').append(url).append('\n');
             for (String name : request.headers().names()) {
                 String value = request.header(name);
-                // 临时诊断：按用户要求保留完整明文（不再脱敏），便于与 PC 端逐字节比对
+                // 请求头按原样落盘，含 Cookie 明文，便于与 PC 端逐字节比对；只在可调试构建写文件
                 sb.append("  ").append(name).append(": ").append(value).append('\n');
             }
             if (response != null) {

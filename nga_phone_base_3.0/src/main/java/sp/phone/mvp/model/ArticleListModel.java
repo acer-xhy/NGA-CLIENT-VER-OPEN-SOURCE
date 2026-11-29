@@ -324,7 +324,8 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
                 }, new io.reactivex.functions.Consumer<Throwable>() {
                     @Override
                     public void accept(Throwable t) {
-                        // JSON 直出被截断时改走网页，和前台加载同一套兜底
+                        // 解析失败（响应被截断、字段缺失等）统一转成 ServerException 改走网页，
+                        // 和前台加载同一套兜底
                         if (!viaHtml && t instanceof ServerException) {
                             fetchPageForCacheInternal(param, callBack, ATTEMPT_HTML);
                         } else {
