@@ -47,6 +47,9 @@ class ThreadInfoParse() {
             basicInfo = parseBasicInfo(threadBean?.__GLOBAL)
             pageInfo = parsePageInfo(threadBean?.__T)
             totalRows = threadBean?.__ROWS ?: 0
+            returnedRows = threadBean?.__R__ROWS ?: 0
+            pageCapacity = threadBean?.__R__ROWS_PAGE ?: 0
+            rowsTrusted = true
             postInfoList =
                 parsePostInfoList(
                     threadBean!!.__R,
@@ -140,6 +143,10 @@ class ThreadInfoParse() {
             authorId = pageBean.authorid
             replies = pageBean.replies
             subject = pageBean.subject
+            // 这三个是帖子级别的版本信号，同一帖任何一页返回都一样，用来判断「整帖有没有变过」
+            lastModify = pageBean.lastmodify
+            lastPost = pageBean.lastpost
+            thisVisitRows = pageBean.this_visit_rows
         }
     }
 

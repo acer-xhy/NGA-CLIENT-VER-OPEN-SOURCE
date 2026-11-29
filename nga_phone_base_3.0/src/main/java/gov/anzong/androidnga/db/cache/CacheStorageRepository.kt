@@ -137,13 +137,14 @@ object CacheStorageRepository {
     }
 
     /**
-     * 只清理楼层正文，保留缓存列表、阅读进度和页信息。
+     * 清空缓存库里的全部帖子数据：楼层正文、页信息、帖子索引（阅读进度挂在这张表上）一起删。
+     * 账号、收藏、版面列表不在这张库里，不受影响。
      * 删除完成后执行 WAL checkpoint 与 VACUUM，让数据库文件真正缩小。
      */
     fun clearPostCache(context: Context): Boolean {
         val appContext = context.applicationContext
         val database = runCatching { CacheDatabase.getInstance() }.getOrNull() ?: return false
-        val deleted = runCatching { database.cacheDao().clearAllPosts() }.getOrNull() ?: return false
+        val deleted = runCatching { database.cacheDao().clearAllTopicData() }.getOrNull() ?: return false
         if (deleted > 0) {
             runCatching {
                 val supportDb = database.openHelper.writableDatabase

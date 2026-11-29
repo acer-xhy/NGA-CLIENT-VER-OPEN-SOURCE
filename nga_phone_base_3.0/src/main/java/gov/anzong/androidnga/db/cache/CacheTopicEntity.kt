@@ -33,7 +33,8 @@ data class CacheTopicEntity(
     val updatedAt: Long,
     /**
      * 是否用户主动缓存。
-     * 帖子详情每次翻页也会把这一页写进来（浏览即入库），但只有这里为 true 才出现在「我的缓存」。
+     * 帖子详情每次翻页也会把这一页写进来(浏览即入库),这类「浏览留存」同样出现在「我的缓存」列表里,
+     * 只是排在主动缓存的后面:主动缓存可以把整帖离线读完,浏览留存只有翻过的那几页。
      */
     @ColumnInfo(defaultValue = "0")
     val isCached: Boolean = false,
@@ -51,5 +52,25 @@ data class CacheTopicEntity(
     val readRows: Int = 0,
     /** 阅读进度更新时间 */
     @ColumnInfo(defaultValue = "0")
-    val readAt: Long = 0
+    val readAt: Long = 0,
+    /**
+     * 服务端楼层位置总数（__ROWS，最大 lou + 1）。
+     *
+     * 只增不减：删楼不会让它变小，只有新楼才会让它变大。
+     * 「我的缓存」里点开帖子时拿它和远端比，比本地大就说明有新楼层。
+     */
+    @ColumnInfo(defaultValue = "0")
+    val remoteRows: Int = 0,
+    /** 帖子最后修改时间（__T.lastmodify，Unix 秒），用来判断整帖有没有被改过 */
+    @ColumnInfo(defaultValue = "0")
+    val remoteLastModify: Int = 0,
+    /** 帖子最后回复时间（__T.lastpost，Unix 秒），用来判断有没有新回复 */
+    @ColumnInfo(defaultValue = "0")
+    val remoteLastPost: Int = 0,
+    /** 服务端每页容量（__R__ROWS_PAGE），判断本页应有几条 lou 时用，不再硬编码 20 */
+    @ColumnInfo(defaultValue = "0")
+    val pageCapacity: Int = 0,
+    /** 最近一次联网核对的时间，用来做同帖 N 分钟内不重复检查的节流 */
+    @ColumnInfo(defaultValue = "0")
+    val lastCheckedAt: Long = 0
 )

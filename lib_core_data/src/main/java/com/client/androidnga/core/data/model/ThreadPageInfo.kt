@@ -18,6 +18,23 @@ class ThreadPageInfo : JavaBean {
 
     var replies: Int = 0
 
+    /**
+     * 帖子级别的「最后修改时间」（服务端 Unix 秒）。
+     *
+     * 同一帖的每一页返回的是同一个值，与楼层无关，用来判断「整帖有没有被改过」只用请求一页。
+     * 它到底跟不跟楼内正文编辑同步，目前还在实测阶段（见缓存校验任务的日志）。
+     */
+    var lastModify: Int = 0
+
+    /** 帖子级别的「最后回复时间」（服务端 Unix 秒），同一帖每页一致，用来判断有没有新回复 */
+    var lastPost: Int = 0
+
+    /**
+     * 本次访问时帖子的楼层位置总数（来自 __T.this_visit_rows），实测等于 __ROWS。
+     * 只作对照用，算页数以 [ThreadInfo.totalRows] 为准。
+     */
+    var thisVisitRows: Int = 0
+
     var subject: String? = null
 
     var titleFont: String? = null

@@ -20,7 +20,7 @@
             android:key="cache_database_post"
             android:persistent="false"
             android:summary="正在统计…"
-            android:title="帖子缓存数据" />
+            android:title="帖子数据" />
 
     </PreferenceCategory>
 
@@ -86,3 +86,4 @@
     </PreferenceCategory>
 
 </PreferenceScreen>
+

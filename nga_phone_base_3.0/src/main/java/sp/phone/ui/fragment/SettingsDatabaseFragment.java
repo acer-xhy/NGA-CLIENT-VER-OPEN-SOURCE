@@ -59,10 +59,11 @@ public class SettingsDatabaseFragment extends BaseFragment {
 
     private void showClearPostDialog() {
         AlertDialogFragment dialogFragment = AlertDialogFragment.create(
-                "清理帖子缓存数据",
-                "将删除本地缓存库中的楼层正文（cache_post），并压缩数据库文件。"
-                        + "缓存列表、阅读进度、账号、收藏和浏览历史不受影响；"
-                        + "再次打开帖子会重新下载，清理后无法离线查看已缓存的正文。");
+                "清理帖子数据",
+                "将清空本地缓存库中的全部帖子数据：楼层正文（cache_post）、页信息（cache_page）、"
+                        + "帖子列表与阅读进度（cache_topic），并压缩数据库文件。"
+                        + "账号、收藏、版面列表不受影响；清理后「我的缓存」会变空，"
+                        + "再次打开帖子会重新下载，清理前缓存的正文无法再离线查看。");
         dialogFragment.setPositiveClickListener((dialog, which) -> clearPostCache());
         dialogFragment.show(getParentFragmentManager(), "clear_post_cache_detail");
     }
@@ -72,15 +73,15 @@ public class SettingsDatabaseFragment extends BaseFragment {
             return;
         }
         final Context appContext = getContext().getApplicationContext();
-        ToastUtils.info("正在清理帖子缓存…");
+        ToastUtils.info("正在清理帖子数据…");
         ThreadUtils.postOnSubThread(() -> {
             final boolean success = CacheStorageRepository.INSTANCE.clearPostCache(appContext);
             ThreadUtils.postOnMainThread(() -> {
                 if (isAdded()) {
                     if (success) {
-                        ToastUtils.success("帖子缓存已清理");
+                        ToastUtils.success("帖子数据已清理");
                     } else {
-                        ToastUtils.error("帖子缓存清理失败，请稍后重试");
+                        ToastUtils.error("帖子数据清理失败，请稍后重试");
                     }
                     loadUsage();
                 }
@@ -145,3 +146,4 @@ public class SettingsDatabaseFragment extends BaseFragment {
         return String.format(Locale.getDefault(), "%.2f GB", bytes / (1024.0 * 1024 * 1024));
     }
 }
+

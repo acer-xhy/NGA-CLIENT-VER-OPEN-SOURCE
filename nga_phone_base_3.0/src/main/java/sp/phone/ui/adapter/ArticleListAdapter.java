@@ -28,6 +28,7 @@ import gov.anzong.androidnga.R;
 import gov.anzong.androidnga.arouter.ARouterConstants;
 import gov.anzong.androidnga.base.util.ContextUtils;
 import gov.anzong.androidnga.base.util.DeviceUtils;
+import gov.anzong.androidnga.db.cache.ContentNormalizer;
 import io.reactivex.Observable;
 import io.reactivex.ObservableOnSubscribe;
 import io.reactivex.android.schedulers.AndroidSchedulers;
@@ -422,7 +423,7 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
             holder.cacheStateTv.setText("云端已删除（本地保留原楼层）");
             holder.cacheStateTv.setOnClickListener(null);
             holder.itemView.setAlpha(0.6f);
-        } else if (!TextUtils.isEmpty(row.previousHtml)) {
+        } else if (hasRealEdit(row)) {
             holder.cacheStateTv.setVisibility(View.VISIBLE);
             holder.cacheStateTv.setText("原数据：此楼云端已修改，点击查看修改前的内容");
             holder.cacheStateTv.setOnClickListener(v -> showPreviousHtml(row));
@@ -432,11 +433,39 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
         }
     }
 
+    /**
+     * 只有「这一楼真的被改过」才标。
+     *
+     * 判据是 previousRawContent 与当前 rawContent 归一化后不同；不再看 previousHtml ——
+     * 那个是 formatHtml 时代留下的快照，同一段正文换套渲染配置就不一样，实测 45 行里
+     * 只有 3 行是真的改过，用它做判据会把大半个帖子标成「已修改」。
+     */
+    private boolean hasRealEdit(ThreadPostInfo row) {
+        if (TextUtils.isEmpty(row.previousRawContent)) {
+            return false;
+        }
+        String before = ContentNormalizer.INSTANCE.normalize(row.previousRawContent);
+        String now = ContentNormalizer.INSTANCE.normalize(row.rawContent);
+        if (before == null || now == null) {
+            return false;
+        }
+        return !before.equals(now);
+    }
+
     private void showPreviousHtml(ThreadPostInfo row) {
-        if (mContext == null || TextUtils.isEmpty(row.previousHtml)) {
+        if (mContext == null) {
             return;
         }
-        CharSequence text = Html.fromHtml(row.previousHtml, Html.FROM_HTML_MODE_LEGACY);
+        CharSequence text;
+        if (!TextUtils.isEmpty(row.previousHtml)) {
+            text = Html.fromHtml(row.previousHtml, Html.FROM_HTML_MODE_LEGACY);
+        } else if (!TextUtils.isEmpty(row.previousRawContent)) {
+            // 只留了原文没留渲染结果的楼，直接按纯文本给，别让「看修改前内容」变成空弹窗
+            text = row.previousRawContent
+                    .replaceAll("(?i)<\\s*br\\s*/?\\s*>", "\n");
+        } else {
+            return;
+        }
         new AlertDialog.Builder(mContext)
                 .setTitle("原数据（云端修改前）")
                 .setMessage(text)
