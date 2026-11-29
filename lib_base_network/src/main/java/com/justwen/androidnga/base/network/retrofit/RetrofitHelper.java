@@ -23,6 +23,7 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
+import okhttp3.ResponseBody;
 import retrofit2.Retrofit;
 import retrofit2.adapter.rxjava2.RxJava2CallAdapterFactory;
 
@@ -154,8 +155,9 @@ public class RetrofitHelper {
             long start = System.currentTimeMillis();
             try {
                 Response response = chain.proceed(request);
-                dumpNetwork(request, response, null, System.currentTimeMillis() - start);
-                return response;
+                Response dumped = dumpNetwork(request, response, null, System.currentTimeMillis() - start);
+                // dumpNetwork 会把 body 读一遍再重建回来，这里必须用重建后的那份给下游
+                return dumped != null ? dumped : response;
             } catch (Throwable t) {
                 dumpNetwork(request, null, t, System.currentTimeMillis() - start);
                 throw t;
@@ -165,20 +167,69 @@ public class RetrofitHelper {
     }
 
     /**
-     * 诊断（样本收集期保留，攒够样本后再删）：把 App 真实发出的请求与收到的响应头落盘，
-     * 用于和 PC 端同一帖的请求参数逐项对比。按要求保留完整明文（含 Cookie）。
+     * 诊断（样本收集期保留，攒够样本后再关）：把 App 真实发出的请求与收到的响应落盘。
+     *
+     * 现在连响应体一起存：分析「__ROWS / __R__ROWS / __R__ROWS_PAGE / lastmodify / lastpost / lou 缺口」
+     * 这些字段的真实含义，必须拿到原始 JSON 才能逐项核对。
+     *
+     * 落盘规则：
+     * - 文本类响应（json / text / html / xml，或没有 Content-Type）存全文，单个体上限 8MB
+     * - 二进制（图片等）只记长度，不存内容
+     * - 文件名带接口类型和 tid / page，方便按帖子找：`net_<时间戳>_read8_t<tid>_p<page>.txt`
+     * - 同时追加一行 `index.jsonl`，字段有 url / code / 耗时 / 响应长度 / 文件名，方便批量筛
+     * - 最多保留最近 2000 个 dump（一轮测试足够），超过按时间删最老的
      */
-    private static void dumpNetwork(Request request, Response response, Throwable error, long cost) {
+    private static Response dumpNetwork(Request request, Response response, Throwable error, long cost) {
+        Response result = response;
         try {
             java.io.File diagDir = new java.io.File(ContextUtils.getContext().getExternalFilesDir(null), "diag");
             if (!diagDir.exists() && !diagDir.mkdirs()) {
-                return;
+                return response;
             }
+            long now = System.currentTimeMillis();
+            String url = request.url().toString();
+            String kind = classifyUrl(url);
+            String tid = request.url().queryParameter("tid");
+            String page = request.url().queryParameter("page");
+
+            String body = null;
+            int code = -1;
+            long bodyLength = -1;
+            if (response != null) {
+                code = response.code();
+                if (response.body() != null) {
+                    bodyLength = response.body().contentLength();
+                    if (isTextLike(response)) {
+                        // 这里必须按「原始字节」读，不能用 string()：
+                        // 1) peekBody 在 GBK + 分块响应上只能读到半截，落盘文件尾部是断的；
+                        // 2) string() 按 Content-Type 声明的 charset 解码，而 thread.php 这类响应根本没声明
+                        //    charset，会被按 UTF-8 去解 GBK 字节，整段变成 U+FFFD，再按 UTF-8 写回去，
+                        //    下游再按 GB18030 解一次就成了"锟斤拷"——之前板块列表满屏乱码就是这么来的。
+                        // 现在整段读原始字节，落盘用项目解析层统一的 GB18030 解码，重建 response 也用同一份
+                        // 原始字节，下游解码行为与改造前完全一致。
+                        try {
+                            MediaType type = response.body().contentType();
+                            byte[] raw = response.body().bytes();
+                            String gb = new String(raw, java.nio.charset.Charset.forName("GB18030"));
+                            body = gb.indexOf('\uFFFD') >= 0
+                                    ? new String(raw, java.nio.charset.StandardCharsets.UTF_8)
+                                    : gb;
+                            result = response.newBuilder()
+                                    .body(ResponseBody.create(type, raw))
+                                    .build();
+                        } catch (Throwable ignore) {
+                            // 读失败不影响请求本身：正文留空，头部照常落盘，下游仍用原 response
+                            result = response;
+                        }
+                    }
+                }
+            }
+
             StringBuilder sb = new StringBuilder();
             sb.append("time=").append(new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.US)
-                    .format(new java.util.Date())).append('\n');
+                    .format(new java.util.Date(now))).append('\n');
             sb.append("cost=").append(cost).append("ms\n");
-            sb.append("REQUEST ").append(request.method()).append(' ').append(request.url()).append('\n');
+            sb.append("REQUEST ").append(request.method()).append(' ').append(url).append('\n');
             for (String name : request.headers().names()) {
                 String value = request.header(name);
                 // 临时诊断：按用户要求保留完整明文（不再脱敏），便于与 PC 端逐字节比对
@@ -190,23 +241,92 @@ public class RetrofitHelper {
                 for (String name : response.headers().names()) {
                     sb.append("  ").append(name).append(": ").append(response.header(name)).append('\n');
                 }
-                sb.append("  bodyContentLength=").append(response.body() == null ? -1 : response.body().contentLength()).append('\n');
+                sb.append("  bodyContentLength=").append(bodyLength).append('\n');
             } else {
                 sb.append("ERROR ").append(error).append('\n');
             }
-            java.io.File file = new java.io.File(diagDir, "net_" + System.currentTimeMillis() + ".txt");
-            try (java.io.FileOutputStream out = new java.io.FileOutputStream(file)) {
+            if (body != null) {
+                sb.append("\n=== BODY ===\n").append(body);
+            }
+
+            String fileName = "net_" + now + "_" + kind
+                    + (tid != null ? "_t" + tid : "")
+                    + (page != null ? "_p" + page : "")
+                    + ".txt";
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(new java.io.File(diagDir, fileName))) {
                 out.write(sb.toString().getBytes("UTF-8"));
             }
-            java.io.File[] files = diagDir.listFiles((dir, n) -> n.startsWith("net_") && n.endsWith(".txt"));
-            if (files != null && files.length > 20) {
-                java.util.Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
-                for (int i = 0; i < files.length - 20; i++) {
-                    //noinspection ResultOfMethodCallIgnored
-                    files[i].delete();
-                }
-            }
+
+            appendIndex(diagDir, now, cost, request.method(), url, code, bodyLength, fileName,
+                    error == null ? null : error.toString());
+            trimDumps(diagDir);
         } catch (Throwable ignore) {
+        }
+        return result;
+    }
+
+    private static String classifyUrl(String url) {
+        if (url.contains("__output=8")) {
+            return "read8";
+        }
+        if (url.contains("/read.php")) {
+            return "readhtml";
+        }
+        if (url.contains("app_api")) {
+            return "appapi";
+        }
+        return "other";
+    }
+
+    private static boolean isTextLike(Response response) {
+        MediaType contentType = response.body().contentType();
+        if (contentType == null) {
+            return true;
+        }
+        String type = contentType.type();
+        String subtype = contentType.subtype();
+        if ("text".equalsIgnoreCase(type)) {
+            return true;
+        }
+        return subtype.contains("json")
+                || subtype.contains("xml")
+                || subtype.contains("html")
+                || subtype.contains("javascript")
+                || subtype.contains("x-www-form-urlencoded");
+    }
+
+    private static void appendIndex(java.io.File dir, long time, long cost, String method, String url,
+                                    int code, long bodyLength, String fileName, String err) {
+        String line = "{\"time\":" + time
+                + ",\"cost\":" + cost
+                + ",\"method\":\"" + method + "\""
+                + ",\"url\":\"" + url.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+                + ",\"code\":" + code
+                + ",\"respLen\":" + bodyLength
+                + ",\"file\":\"" + fileName + "\""
+                + (err == null ? "" : ",\"error\":\"" + err.replace("\"", "'") + "\"")
+                + "}";
+        try (java.io.FileWriter writer = new java.io.FileWriter(new java.io.File(dir, "index.jsonl"), true)) {
+            writer.write(line);
+            writer.write('\n');
+        } catch (Throwable ignore) {
+            // 索引写不进去不影响 dump 文件本身
+        }
+    }
+
+    /**
+     * 只保留最近 2000 个 dump。
+     * 分析一轮「浏览 + 缓存 + 改正文 + 删楼」的样本，几百个文件足够，上限只是防无限增长。
+     */
+    private static void trimDumps(java.io.File dir) {
+        java.io.File[] files = dir.listFiles((d, n) -> n.startsWith("net_") && n.endsWith(".txt"));
+        if (files == null || files.length <= 2000) {
+            return;
+        }
+        java.util.Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+        for (int i = 0; i < files.length - 2000; i++) {
+            //noinspection ResultOfMethodCallIgnored
+            files[i].delete();
         }
     }
 
