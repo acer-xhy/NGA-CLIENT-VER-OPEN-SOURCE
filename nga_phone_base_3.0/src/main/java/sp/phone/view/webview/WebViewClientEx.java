@@ -230,6 +230,15 @@ public class WebViewClientEx extends WebViewClient {
     }
 
     @Override
+    public void onPageCommitVisible(WebView view, String url) {
+        // 正文第一次画出内容：通知等待方（用于对齐撤 loading 遮罩的时机）
+        if (view instanceof LocalWebView) {
+            ((LocalWebView) view).notifyFirstFrame();
+        }
+        super.onPageCommitVisible(view, url);
+    }
+
+    @Override
     public void onPageFinished(WebView view, String url) {
         view.getSettings().setBlockNetworkImage(false);
         super.onPageFinished(view, url);
