@@ -14,7 +14,7 @@ import gov.anzong.androidnga.account.AccountDataScope
  *
  * 这张库同时承担三件事，都是一份 tid 主键的表：
  * 1. 浏览留存：帖子详情每翻一页就写一页，下次网络失败时直接从库渲染
- * 2. 主动缓存：「我的缓存」里 [CacheTopicEntity.isCached] 为 true 的帖子
+ * 2. 「我的缓存」列表：浏览写过的页和主动缓存的页按同一套逻辑入库（都标 isCached），按最近写入排序
  * 3. 阅读进度：页码/页内位置/最远楼层/总楼数直接写在 [CacheTopicEntity] 上，不再单开 progress 库
  */
 @Database(

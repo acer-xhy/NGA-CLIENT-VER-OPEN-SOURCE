@@ -18,8 +18,9 @@ import gov.anzong.androidnga.account.AccountDataScope
 object CacheEntityMapper {
 
     /**
-     * @param pageCount 已知总页数；浏览留存时按 totalRows 估算，主动缓存时由缓存任务传入
-     * @param isCached  是否用户主动缓存（浏览入库传 false，帖子不会出现在「我的缓存」）
+     * @param pageCount 已知总页数；浏览入库时按 totalRows 估算，主动缓存时由缓存任务传入
+     * @param isCached  是否按「已缓存」入库。浏览一页与主动缓存一页走同一套落库逻辑，都传 true；
+     *                  只有「进度骨架行」这类没有真实页面数据的记录才留 false
      * @param remoteRows 服务端楼层位置总数（__ROWS），只在可信任的响应里传，估算值传 0
      * @param pageCapacity 服务端每页容量（__R__ROWS_PAGE），未知传 0
      */

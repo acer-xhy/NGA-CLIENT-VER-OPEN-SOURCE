@@ -16,10 +16,12 @@ import androidx.room.Transaction
 interface CacheDao {
 
     /**
-     * 缓存列表：只取当前账号主动缓存的帖子（浏览过的帖子也会入库，但 isCached 为 false，不进列表）。
-     * 最近缓存的排前面。
+     * 我的缓存列表：当前账号下所有落过库的帖子。
+     *
+     * 浏览一页和主动缓存一页走的是同一套落库逻辑（见 [ArticleBrowseStore.persist]），
+     * 都按「已缓存」入库，所以这里只按最近写入时间倒序，不再按 isCached 分组。
      */
-    @Query("SELECT * FROM cache_topic WHERE uid = :uid AND isCached = 1 ORDER BY updatedAt DESC")
+    @Query("SELECT * FROM cache_topic WHERE uid = :uid ORDER BY updatedAt DESC")
     fun loadTopics(uid: String): List<CacheTopicEntity>
 
     @Query("SELECT * FROM cache_topic WHERE uid = :uid AND tid = :tid")
@@ -234,7 +236,7 @@ interface CacheDao {
     @Query("UPDATE cache_topic SET pageCount = :count WHERE uid = :uid AND tid = :tid")
     fun updatePageCount(uid: String, tid: Int, count: Int)
 
-    /** 用户手动缓存某帖时，把浏览留存的行升级为「我的缓存」 */
+    /** 兼容旧数据：把历史上按「浏览留存」写入的行标成已缓存（新数据入库时已经是 1） */
     @Query("UPDATE cache_topic SET isCached = 1 WHERE uid = :uid AND tid = :tid")
     fun markCached(uid: String, tid: Int)
 

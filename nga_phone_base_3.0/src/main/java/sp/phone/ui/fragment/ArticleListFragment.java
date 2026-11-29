@@ -157,7 +157,9 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
                             .withString("title", StringUtils.unEscapeHtml(row.subject))
                             .withString("action", "modify")
                             .withString("prefix", StringUtils.unEscapeHtml(StringUtils.removeBrTag(row.rawContent)))
-                            .navigation(getActivity(), ActivityUtils.REQUEST_CODE_LOGIN);
+                            // 用回帖那套请求码：ArticleTabFragment 收到 RESULT_OK 才会让当前页重取，
+                            // 这边原来传的是 REQUEST_CODE_LOGIN，回来后没有任何一处处理，页面停在旧内容
+                            .navigation(getActivity(), ActivityUtils.REQUEST_CODE_TOPIC_POST);
                 }
             } else if (itemId == R.id.menu_post_comment) {
                 mPresenter.postComment(mRequestParam, row);
