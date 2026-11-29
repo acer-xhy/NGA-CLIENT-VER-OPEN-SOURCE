@@ -147,8 +147,8 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
             // 它内部会更新回复数，页数变化时 ViewPager 会重建并销毁当前页，
             // 随后 detachView() 把 mBaseView 置空，再往后调用就会 NPE。
             mBaseView.hideLoadingView();
-            // 后台仍在请求：用下拉圈表示，不再用整页 loading 遮罩挡住已经显示的缓存
-            mBaseView.setRefreshing(true);
+            // 这里不显示下拉刷新圈：缓存是本地读的，不是用户下拉触发的刷新，
+            // 圈一转就消失反而在进帖时闪一下。后台请求继续进行，结果到了直接按差异刷新。
             mBaseView.setData(data);
         }
     };
