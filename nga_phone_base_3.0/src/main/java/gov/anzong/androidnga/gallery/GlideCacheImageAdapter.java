@@ -193,6 +193,11 @@ public class GlideCacheImageAdapter extends RecyclerView.Adapter<GlideCacheImage
         int size = mItemSize > 0 ? mItemSize : 256;
         Glide.with(holder.image)
                 .load(file)
+                // 这里的 file 本身就是 Glide 的磁盘缓存条目。以本地文件为源、再做 centerCrop 缩放时，
+                // 默认的 AUTOMATIC 会按「本地源 + TRANSFORMED」为变换结果再写一份资源缓存，
+                // 等于在同一个缓存目录里给每张图复制一个缩略图；网格列的又是目录里的全部文件，
+                // 下次打开又多出新条目，条目数会成倍上涨（实测连续进三次：2 → 6 → 15 → 31）。
+                // 因此这里关闭磁盘缓存，只吃内存缓存，避免自我复制。
                 .diskCacheStrategy(DiskCacheStrategy.NONE)
                 .override(size, size)
                 .centerCrop()
