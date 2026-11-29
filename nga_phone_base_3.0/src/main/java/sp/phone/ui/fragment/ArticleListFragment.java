@@ -430,7 +430,6 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
 
         mThreadInfo = data;
         mArticleAdapter.setData(data);
-        mArticleAdapter.notifyDataSetChanged();
         restoreProgressIfNeeded();
     }
 

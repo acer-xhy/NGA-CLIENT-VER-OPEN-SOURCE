@@ -122,6 +122,34 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
 
     private final OnHttpCallBack<ThreadInfo> mDataCallBack = new ArticleCallback();
 
+    /**
+     * 进入页面时先读本地：这一页以前浏览/缓存过就能立刻显示，不用等网络。
+     * 网络结果随后到达，由 Adapter 按差异刷新（新增插入、改动和删除只重绘对应的楼）。
+     */
+    private final OnHttpCallBack<ThreadInfo> mCacheCallback = new OnHttpCallBack<ThreadInfo>() {
+        @Override
+        public void onError(String text) {
+            // 这一页没缓存过，属于正常情况，继续等网络即可
+        }
+
+        @Override
+        public void onError(String msg, Throwable t) {
+            // 读库失败也退回「直接等网络」
+        }
+
+        @Override
+        public void onSuccess(ThreadInfo data) {
+            if (mBaseView == null || mThreadData != null) {
+                // 网络结果已经先到了，这份缓存是旧的，丢掉，避免把新内容盖回去
+                return;
+            }
+            mBaseView.hideLoadingView();
+            mBaseView.setData(data);
+            // 后台仍在请求：用下拉圈表示，不再用整页 loading 遮罩挡住已经显示的缓存
+            mBaseView.setRefreshing(true);
+        }
+    };
+
     @Override
     protected ArticleListModel onCreateModel() {
         return new ArticleListModel();
@@ -351,6 +379,8 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
     @Override
     protected void onResume() {
         if (mRequestParam != null && !mRequestParam.loadCache && mThreadData == null) {
+            // 先展示本地缓存（如果有），再请求网络；网络回来后做差异更新而不是整页重建
+            mBaseModel.loadCachePage(mRequestParam, mCacheCallback);
             loadPage(mRequestParam);
         }
         super.onResume();
