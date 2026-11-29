@@ -341,6 +341,12 @@ public class CacheSyncTask {
         // 只记帖子级信号，当作下次比对的基线；不动楼层正文
         dao.updateRemoteHeader(mUid, mTid, remoteRows, remoteLastModify, remoteLastPost,
                 capacity, System.currentTimeMillis());
+        // 响应里带着发帖人/最后回复人，顺手把库里空着的补上，我的缓存列表才有这两栏
+        ThreadPageInfo headerInfo = info.pageInfo;
+        dao.fillTopicHeaderMeta(mUid, mTid,
+                headerInfo == null ? null : headerInfo.getAuthor(),
+                headerInfo == null ? null : headerInfo.getLastPoster(),
+                headerInfo == null ? 0 : headerInfo.getPostDate());
 
         CacheSyncLog.INSTANCE.recordCheck(mTid, localPostCount, localLastModify, localLastPost,
                 remoteRows, remoteLastModify, remoteLastPost, state.name(), note);
@@ -389,6 +395,11 @@ public class CacheSyncTask {
 
         dao.updateRemoteHeader(mUid, mTid, remoteRows, remoteLastModify, remoteLastPost,
                 capacity, System.currentTimeMillis());
+        // 同上：核对时拿到的发帖人/最后回复人只用来补空值
+        dao.fillTopicHeaderMeta(mUid, mTid,
+                pageInfo == null ? null : pageInfo.getAuthor(),
+                pageInfo == null ? null : pageInfo.getLastPoster(),
+                pageInfo == null ? 0 : pageInfo.getPostDate());
 
         int verifiedPages = 0;
         int failedPages = 0;

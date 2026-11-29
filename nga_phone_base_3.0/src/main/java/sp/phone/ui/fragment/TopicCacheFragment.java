@@ -7,7 +7,6 @@ import android.view.View;
 
 import gov.anzong.androidnga.R;
 import gov.anzong.androidnga.activity.ArticleCacheActivity;
-import gov.anzong.androidnga.base.util.ToastUtils;
 import com.client.androidnga.core.data.model.ThreadPageInfo;
 import sp.phone.mvp.model.entity.TopicListInfo;
 import sp.phone.param.ArticleListParam;
@@ -23,7 +22,6 @@ public class TopicCacheFragment extends TopicSearchFragment implements View.OnLo
     public void onViewCreated(View view, Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
         setEmptyText(R.string.empty_cache_topic);
-        ToastUtils.success("长按可删除缓存的帖子");
         mAdapter.setOnLongClickListener(this);
         mPresenter.getRemovedTopic().observe(getViewLifecycleOwner(), this::removeTopic);
     }
