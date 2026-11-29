@@ -116,6 +116,8 @@ public class ArticleTabFragment extends BaseRxFragment {
             if (mTabLayout != null) {
                 mTabLayout.setTabOnScreenLimit(count <= 5 ? count : 0);
                 mTabLayout.notifyDataSetChanged();
+                // 重建 tab 后页码栏会回到最左边，把当前页重新滚回来
+                scrollTabIntoView(mViewPager.getCurrentItem(), 3);
             }
         }
         applyPendingRestore();
@@ -239,6 +241,34 @@ public class ArticleTabFragment extends BaseRxFragment {
         int target = mPendingRestorePage - 1;
         mPendingRestorePage = 0;
         mViewPager.setCurrentItem(target, false);
+        // 切页时 tab 可能刚重建、还没测量，TabLayout 自己算出的偏移是 0，页码栏会停在最左边；
+        // 等布局出来后再把当前页滚进可见范围
+        scrollTabIntoView(target, 3);
+    }
+
+    /**
+     * 页码栏滚到指定页。
+     *
+     * <p>TabLayout 的滚动偏移由每个 tab 的 left/width 算出，tab 刚 addView 还没测量时两者都是 0，
+     * 直接依赖它自己在 onPageSelected 里滚动会失效。这里在下一帧再补一次，
+     * 宽度还没出来就隔一帧重试。
+     */
+    private void scrollTabIntoView(int position, int retry) {
+        if (mTabLayout == null) {
+            return;
+        }
+        mTabLayout.post(() -> {
+            if (mTabLayout == null || position < 0 || position >= mTabLayout.getTabCount()) {
+                return;
+            }
+            if (mTabLayout.getWidth() == 0) {
+                if (retry > 1) {
+                    scrollTabIntoView(position, retry - 1);
+                }
+                return;
+            }
+            mTabLayout.setScrollPosition(position, 0f, true);
+        });
     }
 
     private void updateFloatingMenu() {
