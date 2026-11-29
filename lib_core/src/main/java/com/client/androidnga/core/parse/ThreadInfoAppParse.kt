@@ -27,6 +27,10 @@ class ThreadInfoAppParse {
             rawData = jsStr
             basicInfo = parseBasicInfo(threadBean)
             totalRows = threadBean.vrows
+            // app_api 没有 __R__ROWS 字段，本页条数就是 result.size；页容量由服务端给（perPage）
+            returnedRows = threadBean.result.size
+            pageCapacity = threadBean.perPage
+            rowsTrusted = true
             pageInfo = parsePageInfo(threadBean)
             postInfoList = parsePostInfoList(threadBean, basicInfo, config)
 

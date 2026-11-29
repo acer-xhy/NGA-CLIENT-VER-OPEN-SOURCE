@@ -19,7 +19,7 @@ import gov.anzong.androidnga.account.AccountDataScope
  */
 @Database(
     entities = [CacheTopicEntity::class, CachePageEntity::class, CachePostEntity::class],
-    version = 5,
+    version = 7,
     exportSchema = true
 )
 abstract class CacheDatabase : RoomDatabase() {
@@ -160,6 +160,89 @@ abstract class CacheDatabase : RoomDatabase() {
         }
 
         /**
+         * 5→6：楼层表主键加上 tid。
+         *
+         * 服务端给主楼的 pid 恒为 0，原来按 uid + pid 做主键时全站主楼共用一行：
+         * 后浏览的帖子直接把上一帖的主楼整行覆盖（tid/page/lou/正文一起被改），
+         * 上一帖第 1 页的主楼就凭空消失，合并规则还会把被覆盖的正文写进 previousHtml。
+         * 主键改成 uid + tid + pid 后，同一 pid 只在同一个帖子内复用。
+         *
+         * 老表里同一个 uid 下 pid 唯一，所以按 (uid, tid, pid) 搬数据不会产生重复行；
+         * 已经被别的帖子顶掉的那些主楼无法判断归属，只能保留当前这一份。
+         */
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `cache_post_new` (" +
+                            "`uid` TEXT NOT NULL, `pid` INTEGER NOT NULL, `tid` INTEGER NOT NULL, " +
+                            "`page` INTEGER NOT NULL, `fid` INTEGER NOT NULL, `author` TEXT, " +
+                            "`authorId` INTEGER NOT NULL, `lou` INTEGER NOT NULL, `subject` TEXT, `vote` TEXT, " +
+                            "`score` INTEGER NOT NULL, `postDate` TEXT, `signature` TEXT, `alterInfo` TEXT, " +
+                            "`formatHtml` TEXT, `rawContent` TEXT, `clientModel` TEXT, `isBlocked` INTEGER NOT NULL, " +
+                            "`isAnonymous` INTEGER NOT NULL, `isMuted` INTEGER NOT NULL, `muteTime` TEXT, " +
+                            "`isNuked` INTEGER NOT NULL, `isThreadAuthor` INTEGER NOT NULL, `postCount` TEXT, " +
+                            "`reputation` REAL NOT NULL, `memberGroup` TEXT, `avatarUrl` TEXT, " +
+                            "`imageUrlListJson` TEXT, `isComment` INTEGER NOT NULL, `commentsJson` TEXT, " +
+                            "`attachInfoJson` TEXT, `previousHtml` TEXT, `previousRawContent` TEXT, " +
+                            "`remoteDeleted` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`uid`, `tid`, `pid`))"
+                )
+                db.execSQL(
+                    "INSERT OR REPLACE INTO `cache_post_new` (" +
+                            "`uid`, `pid`, `tid`, `page`, `fid`, `author`, `authorId`, `lou`, `subject`, `vote`, " +
+                            "`score`, `postDate`, `signature`, `alterInfo`, `formatHtml`, `rawContent`, " +
+                            "`clientModel`, `isBlocked`, `isAnonymous`, `isMuted`, `muteTime`, `isNuked`, " +
+                            "`isThreadAuthor`, `postCount`, `reputation`, `memberGroup`, `avatarUrl`, " +
+                            "`imageUrlListJson`, `isComment`, `commentsJson`, `attachInfoJson`, `previousHtml`, " +
+                            "`previousRawContent`, `remoteDeleted`) " +
+                            "SELECT `uid`, `pid`, `tid`, `page`, `fid`, `author`, `authorId`, `lou`, " +
+                            "`subject`, `vote`, `score`, `postDate`, `signature`, `alterInfo`, `formatHtml`, " +
+                            "`rawContent`, `clientModel`, `isBlocked`, `isAnonymous`, `isMuted`, `muteTime`, " +
+                            "`isNuked`, `isThreadAuthor`, `postCount`, `reputation`, `memberGroup`, `avatarUrl`, " +
+                            "`imageUrlListJson`, `isComment`, `commentsJson`, `attachInfoJson`, `previousHtml`, " +
+                            "`previousRawContent`, `remoteDeleted` FROM `cache_post`"
+                )
+                db.execSQL("DROP TABLE `cache_post`")
+                db.execSQL("ALTER TABLE `cache_post_new` RENAME TO `cache_post`")
+                // 主楼（pid = 0）的「变更前」快照是旧主键串行的产物：别的帖子的主楼被当成
+                // 这一楼的历史正文存了下来，界面上会显示成「原数据」其实是另一帖的正文。
+                // 正文本身按 tid 搬过来、归属正确，只把这类快照清掉。
+                db.execSQL("UPDATE `cache_post` SET previousHtml = NULL, previousRawContent = NULL WHERE pid = 0")
+            }
+        }
+
+        /**
+         * 6→7：给缓存加上「和云端对账」需要的字段。
+         *
+         * 全部是 ADD COLUMN，不动旧数据：
+         * - cache_topic 记下服务端的楼层位置总数 / lastmodify / lastpost / 页容量 / 最近核对时间，
+         *   点开缓存帖时只请求第 1 页就能判断「有没有新楼、有没有新回复、整帖有没有被改过」
+         * - cache_page 记下这一页的 lou 区间、应有条数、实收条数、核对时间，
+         *   删除判定按 lou 区间缺口做，不再依赖「本页满 20 条」这个不可靠前提
+         * - cache_post 记下正文的归一化哈希与核对时间，正文变更只比哈希，不再比渲染后的 HTML
+         *
+         * 老数据没有基线：remoteRows / lastModify / lastPost / contentHash 都是默认值 0 / NULL，
+         * 首次核对时按「建立基线」处理，不弹「有更新」，避免升级后每帖都提示一次。
+         */
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cache_topic ADD COLUMN remoteRows INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE cache_topic ADD COLUMN remoteLastModify INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE cache_topic ADD COLUMN remoteLastPost INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE cache_topic ADD COLUMN pageCapacity INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE cache_topic ADD COLUMN lastCheckedAt INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("ALTER TABLE cache_page ADD COLUMN louStart INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE cache_page ADD COLUMN louEnd INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE cache_page ADD COLUMN expectedCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE cache_page ADD COLUMN returnedCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE cache_page ADD COLUMN verifiedAt INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("ALTER TABLE cache_post ADD COLUMN contentHash TEXT")
+                db.execSQL("ALTER TABLE cache_post ADD COLUMN verifiedAt INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /**
          * 只看某人已经改成独立页面、完全走网络，不再往这个库写作者发言。
          * 旧版本可能留下 page = 0 的作者缓存槽（正常整帖页从 1 开始），
          * 每次打开库时顺手清掉，避免这些死数据继续占体积。
@@ -181,7 +264,10 @@ abstract class CacheDatabase : RoomDatabase() {
                             context.applicationContext,
                             CacheDatabase::class.java,
                             DB_NAME
-                        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                        ).addMigrations(
+                            MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
+                            MIGRATION_5_6, MIGRATION_6_7
+                        )
                             .addCallback(CLEANUP_CALLBACK)
                             .build()
                     }

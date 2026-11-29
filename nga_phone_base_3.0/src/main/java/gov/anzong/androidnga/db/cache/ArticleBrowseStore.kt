@@ -44,21 +44,48 @@ object ArticleBrowseStore {
         if (posts.isEmpty()) {
             return false
         }
-        val pageCount = if (data.totalRows > 0) {
-            (data.totalRows + PAGE_SIZE - 1) / PAGE_SIZE
+        // 页容量以服务端为准（__R__ROWS_PAGE），拿不到才退回 20
+        val capacity = if (data.pageCapacity > 0) data.pageCapacity else PAGE_SIZE
+        val totalRows = data.totalRows
+        val pageCount = if (data.rowsTrusted && totalRows > 0) {
+            (totalRows + capacity - 1) / capacity
         } else {
             0
         }
-        // 只有拿到「完整整页」才做删除比对：中间页应有 20 条，末页不满 20 条也算完整；
-        // 返回条数偏少的中间页（截断/半页）只入库，不标任何旧楼为已删除。
-        val fullPage = posts.size >= PAGE_SIZE || (pageCount > 0 && page >= pageCount)
+        // 服务端说这一页返回了几条，和我们解析出来的条数对不上说明解析丢行，那种情况不做删除判定
+        val returnedRows = if (data.returnedRows > 0) data.returnedRows else posts.size
+        // 删除判定要三个前提同时成立：
+        // 1. totalRows 可信（JSON 直出 / app_api，网页估算值不算）
+        // 2. 页码在真实页数范围内
+        // 3. 解析没丢行
+        // 满足后按 lou 区间算缺口，不再要求「本页必须满 20 条」——缺楼的页本来就只有 18/19 条
+        val canJudgeDeletion = data.rowsTrusted && totalRows > 0 && pageCount > 0 &&
+                page <= pageCount && posts.size == returnedRows
         // 一次落库固定一个 uid：写库过程中切号也不会把这一页写到另一个账号
         val uid = AccountDataScope.currentUid()
         CacheDatabase.getInstance().cacheDao().savePage(
-            CacheEntityMapper.toTopicEntity(pageInfo, pageCount, uid = uid),
+            CacheEntityMapper.toTopicEntity(
+                pageInfo,
+                pageCount,
+                uid = uid,
+                remoteRows = if (data.rowsTrusted) totalRows else 0,
+                pageCapacity = capacity
+            ),
             CacheEntityMapper.toPageEntity(tid, page, data, uid),
             CacheEntityMapper.toPostEntities(tid, page, posts, uid),
-            fullPage
+            canJudgeDeletion
+        )
+        CacheSyncLog.recordBrowse(
+            tid = tid,
+            page = page,
+            totalRows = totalRows,
+            capacity = capacity,
+            returnedRows = returnedRows,
+            parsedRows = posts.size,
+            rowsTrusted = data.rowsTrusted,
+            judgeDeletion = canJudgeDeletion,
+            lastModify = pageInfo.lastModify,
+            lastPost = pageInfo.lastPost
         )
         return true
     }

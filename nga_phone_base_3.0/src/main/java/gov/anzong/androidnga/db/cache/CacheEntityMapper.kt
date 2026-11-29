@@ -20,13 +20,17 @@ object CacheEntityMapper {
     /**
      * @param pageCount 已知总页数；浏览留存时按 totalRows 估算，主动缓存时由缓存任务传入
      * @param isCached  是否用户主动缓存（浏览入库传 false，帖子不会出现在「我的缓存」）
+     * @param remoteRows 服务端楼层位置总数（__ROWS），只在可信任的响应里传，估算值传 0
+     * @param pageCapacity 服务端每页容量（__R__ROWS_PAGE），未知传 0
      */
     @JvmOverloads
     fun toTopicEntity(
         info: ThreadPageInfo,
         pageCount: Int,
         isCached: Boolean = false,
-        uid: String = AccountDataScope.currentUid()
+        uid: String = AccountDataScope.currentUid(),
+        remoteRows: Int = 0,
+        pageCapacity: Int = 0
     ): CacheTopicEntity {
         return CacheTopicEntity(
             uid = uid,
@@ -45,7 +49,12 @@ object CacheEntityMapper {
             position = info.position,
             pageCount = pageCount,
             updatedAt = System.currentTimeMillis(),
-            isCached = isCached
+            isCached = isCached,
+            remoteRows = remoteRows,
+            remoteLastModify = info.lastModify,
+            remoteLastPost = info.lastPost,
+            pageCapacity = pageCapacity,
+            lastCheckedAt = if (remoteRows > 0) System.currentTimeMillis() else 0
         )
     }
 
@@ -104,13 +113,20 @@ object CacheEntityMapper {
         threadInfo: ThreadInfo,
         uid: String = AccountDataScope.currentUid()
     ): CachePageEntity {
+        val capacity = if (threadInfo.pageCapacity > 0) threadInfo.pageCapacity else CacheLouRange.DEFAULT_CAPACITY
+        val totalRows = threadInfo.totalRows
         return CachePageEntity(
             uid = uid,
             tid = tid,
             page = page,
-            totalRows = threadInfo.totalRows,
+            totalRows = totalRows,
             attachHost = threadInfo.basicInfo?.attachHost,
-            cachedAt = System.currentTimeMillis()
+            cachedAt = System.currentTimeMillis(),
+            louStart = CacheLouRange.start(page, capacity),
+            louEnd = CacheLouRange.end(page, capacity, totalRows, threadInfo.rowsTrusted),
+            expectedCount = CacheLouRange.expectedCount(page, capacity, totalRows, threadInfo.rowsTrusted),
+            returnedCount = threadInfo.returnedRows,
+            verifiedAt = System.currentTimeMillis()
         )
     }
 
@@ -153,7 +169,10 @@ object CacheEntityMapper {
                 imageUrlListJson = if (post.imageUrlList.isEmpty()) null else JSON.toJSONString(post.imageUrlList),
                 isComment = post.isComment,
                 commentsJson = if (post.comments.isEmpty()) null else JSON.toJSONString(post.comments),
-                attachInfoJson = if (post.attachInfo.isEmpty()) null else JSON.toJSONString(post.attachInfo)
+                attachInfoJson = if (post.attachInfo.isEmpty()) null else JSON.toJSONString(post.attachInfo),
+                // 比对基准：服务端原文的归一化哈希。渲染后的 HTML 带本地配置，不能当基准。
+                contentHash = ContentNormalizer.hash(post.rawContent),
+                verifiedAt = System.currentTimeMillis()
             )
         }
     }
@@ -196,6 +215,9 @@ object CacheEntityMapper {
             this.attachInfo = attachInfo
             remoteDeleted = entity.remoteDeleted
             previousHtml = entity.previousHtml
+            previousRawContent = entity.previousRawContent
+            contentHash = entity.contentHash
+            verifiedAt = entity.verifiedAt
         }
     }
 
