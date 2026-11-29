@@ -27,6 +27,38 @@ interface CacheDao {
     @Query("SELECT * FROM cache_topic WHERE uid = :uid AND tid = :tid")
     fun loadTopic(uid: String, tid: Int): CacheTopicEntity?
 
+    /**
+     * 把老数据缺的「发帖人」补回来。
+     *
+     * 早期浏览入库只写了 tid / 主题 / 回复数，`__T` 里的 author 没落库，列表里发帖人那栏是空的。
+     * 发帖人就是已缓存楼层里 lou 最小的那一楼的作者（主楼），这里只补空值，跑多少次都一样。
+     */
+    @Query(
+        "UPDATE cache_topic SET author = " +
+                "(SELECT p.author FROM cache_post p " +
+                "WHERE p.uid = cache_topic.uid AND p.tid = cache_topic.tid " +
+                "ORDER BY p.page ASC, p.lou ASC LIMIT 1) " +
+                "WHERE uid = :uid AND (author IS NULL OR author = '')"
+    )
+    fun backfillTopicAuthor(uid: String)
+
+    /**
+     * 把老数据缺的「最后回复人」补回来。
+     *
+     * 只在整帖最后一页确实缓存过时补：拿最后一页最后那一楼的作者。
+     * 没缓存到结尾就查不到真正的最后回复人，宁可留空也不拿中间某楼冒充。
+     */
+    @Query(
+        "UPDATE cache_topic SET lastPoster = " +
+                "(SELECT p.author FROM cache_post p " +
+                "WHERE p.uid = cache_topic.uid AND p.tid = cache_topic.tid " +
+                "ORDER BY p.page DESC, p.lou DESC LIMIT 1) " +
+                "WHERE uid = :uid AND (lastPoster IS NULL OR lastPoster = '') " +
+                "AND (SELECT MAX(p.page) FROM cache_post p " +
+                "WHERE p.uid = cache_topic.uid AND p.tid = cache_topic.tid) = pageCount"
+    )
+    fun backfillTopicLastPoster(uid: String)
+
     /** 列表页批量取阅读进度，一次查完，避免逐条查库 */
     @Query("SELECT * FROM cache_topic WHERE uid = :uid AND tid IN (:tids)")
     fun loadTopicsByTids(uid: String, tids: List<Int>): List<CacheTopicEntity>
@@ -189,6 +221,26 @@ interface CacheDao {
         lastPost: Int,
         capacity: Int,
         checkedAt: Long
+    )
+
+    /**
+     * 核对的响应里本来就带着发帖人 / 最后回复人 / 发帖时间，
+     * 顺手把库里空着的补上——老数据从「我的缓存」进一次帖就能补齐，不用再走一遍正常浏览。
+     * 只填空值，已有值一律不动。
+     */
+    @Query(
+        "UPDATE cache_topic SET " +
+                "author = CASE WHEN (author IS NULL OR author = '') THEN :author ELSE author END, " +
+                "lastPoster = CASE WHEN (lastPoster IS NULL OR lastPoster = '') THEN :lastPoster ELSE lastPoster END, " +
+                "postDate = CASE WHEN postDate = 0 THEN :postDate ELSE postDate END " +
+                "WHERE uid = :uid AND tid = :tid"
+    )
+    fun fillTopicHeaderMeta(
+        uid: String,
+        tid: Int,
+        author: String?,
+        lastPoster: String?,
+        postDate: Int
     )
 
     /**
