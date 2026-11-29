@@ -363,10 +363,14 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
     }
 
     /**
-     * 诊断（样本收集期保留，攒够样本后再删）：把服务端返回原文与解析异常落盘，便于分析"为什么走 WebView 兜底"。
+     * 诊断：把服务端返回原文与解析异常落盘，便于分析"为什么走 WebView 兜底"。
      * 数据写在应用外部目录 diag/ 下，可直接用 adb 读取；只保留最近 50 个 dump 文件。
+     * 只在可调试构建启用，release 包不写这类文件。
      */
     private void writeDiag(String name, String url, String body, Throwable t) {
+        if (!RetrofitHelper.isNetDiagEnabled()) {
+            return;
+        }
         try {
             File diagDir = new File(ContextUtils.getContext().getExternalFilesDir(null), "diag");
             if (!diagDir.exists() && !diagDir.mkdirs()) {
