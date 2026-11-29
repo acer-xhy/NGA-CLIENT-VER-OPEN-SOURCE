@@ -32,6 +32,12 @@
             android:summary="正在统计…"
             android:title="图片缓存（Glide）" />
 
+        <Preference
+            android:key="cache_image_gallery"
+            android:persistent="false"
+            android:summary="正在统计…"
+            android:title="查看图片缓存" />
+
         <EditTextPreference
             android:key="cache_image_limit"
             android:defaultValue="250"

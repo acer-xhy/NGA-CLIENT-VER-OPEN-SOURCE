@@ -17,6 +17,7 @@ import gov.anzong.androidnga.base.util.ThreadUtils;
 import gov.anzong.androidnga.base.util.ToastUtils;
 import gov.anzong.androidnga.db.cache.CacheStorageRepository;
 import gov.anzong.androidnga.db.cache.CacheStorageStats;
+import gov.anzong.androidnga.gallery.GlideCacheGalleryActivity;
 import gov.anzong.androidnga.ui.fragment.BasePreferenceFragment;
 import gov.anzong.androidnga.util.GlideCacheConfig;
 import sp.phone.common.UpdateChecker;
@@ -35,6 +36,8 @@ public class CacheManagementFragment extends BasePreferenceFragment {
     private static final String KEY_DATABASE_POST = "cache_database_post";
 
     private static final String KEY_IMAGE = "cache_image";
+
+    private static final String KEY_IMAGE_GALLERY = "cache_image_gallery";
 
     private static final String KEY_IMAGE_LIMIT = "cache_image_limit";
 
@@ -81,6 +84,14 @@ public class CacheManagementFragment extends BasePreferenceFragment {
         if (image != null) {
             image.setOnPreferenceClickListener(preference -> {
                 showClearImageDialog();
+                return true;
+            });
+        }
+
+        Preference imageGallery = findPreference(KEY_IMAGE_GALLERY);
+        if (imageGallery != null) {
+            imageGallery.setOnPreferenceClickListener(preference -> {
+                startActivity(new Intent(getActivity(), GlideCacheGalleryActivity.class));
                 return true;
             });
         }
@@ -263,6 +274,7 @@ public class CacheManagementFragment extends BasePreferenceFragment {
         setSummary(KEY_DATABASE, "正在统计…");
         setSummary(KEY_DATABASE_POST, "正在统计…");
         setSummary(KEY_IMAGE, "正在统计…");
+        setSummary(KEY_IMAGE_GALLERY, "正在统计…");
         setSummary(KEY_IMAGE_LIMIT, "正在读取…");
         setSummary(KEY_WEBVIEW, "正在统计…");
         setSummary(KEY_WEBVIEW_DATA, "正在统计…");
@@ -286,6 +298,7 @@ public class CacheManagementFragment extends BasePreferenceFragment {
         setSummary(KEY_DATABASE_POST, "楼层 " + stats.getPostCacheRows() + " 行 · "
                 + format(stats.getPostCacheBytes()) + " · 点击清理");
         setSummary(KEY_IMAGE, format(stats.getImageBytes()) + " · 点击清理");
+        setSummary(KEY_IMAGE_GALLERY, "共 " + stats.getGlideFileCount() + " 张 · 点击查看");
         updateImageLimitSummary(stats.getImageBytes());
         setSummary(KEY_WEBVIEW, format(stats.getWebViewCacheBytes())
                 + " · 网页缓存 · 点击清理");
