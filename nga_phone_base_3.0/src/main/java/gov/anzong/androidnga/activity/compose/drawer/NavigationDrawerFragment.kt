@@ -33,6 +33,7 @@ import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.mutableIntStateOf
@@ -301,6 +302,14 @@ class NavigationDrawerFragment : BaseComposeFragment() {
         val top = paddingValues.calculateTopPadding()
         val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
         val scope = rememberCoroutineScope()
+        // 首屏版块数据到位后向系统上报「完全绘制」，让 TTFD（Fully drawn）成为可测指标。
+        // 放到下一帧再上报，确保系统已经记到首帧（TTID），否则两者会被记成同一个值。
+        val boards by forumBoardViewModel.boardLiveData.observeAsState()
+        LaunchedEffect(boards) {
+            if (!boards.isNullOrEmpty()) {
+                activity?.window?.decorView?.post { activity?.reportFullyDrawn() }
+            }
+        }
         ModalNavigationDrawer(
             drawerContent = {
                 ModalDrawerSheet(

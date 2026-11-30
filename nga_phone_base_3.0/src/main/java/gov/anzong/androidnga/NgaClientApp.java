@@ -66,7 +66,9 @@ public class NgaClientApp extends Application {
                 CacheStorageRepository.INSTANCE.clearLegacyCoilCache(this));
         initCoreModule();
         initRouter();
-        checkIn();
+        // 签到只依赖已经初始化好的账号快照与网络栈，跟首屏无关。排到主线程队列末尾，
+        // 让 Activity 创建和首帧先跑；功能不变，仍然每次进程启动都会执行。
+        ThreadUtils.postOnMainThread(this::checkIn);
         super.onCreate();
 
         // fixWebViewMultiProcessException();

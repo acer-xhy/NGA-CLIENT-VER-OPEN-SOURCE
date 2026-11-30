@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.Application;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -52,6 +53,11 @@ public class MainActivity extends BaseActivity {
     }
 
     private void checkPermission() {
+        // targetSdk 30 起 WRITE_EXTERNAL_STORAGE 已不可授予，启动时再请求只会立刻收到一次拒绝回调，
+        // 既拿不到权限，又要多走一次启动 IPC。低版本仍保留原逻辑。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return;
+        }
         try {
             PermissionUtils.request(this, null, Manifest.permission.WRITE_EXTERNAL_STORAGE);
         } catch (Exception e) {
@@ -84,7 +90,12 @@ public class MainActivity extends BaseActivity {
         FragmentManager fm = getSupportFragmentManager();
         Fragment fragment = fm.findFragmentByTag(NavigationDrawerFragment.class.getSimpleName());
         if (fragment == null) {
-            fm.beginTransaction().replace(android.R.id.content, new NavigationDrawerFragment(), NavigationDrawerFragment.class.getSimpleName()).commit();
+            // 用 commitNow 而不是 commit：commit 只是把事务排进主线程队列，首帧可能先把空容器画出来，
+            // 下一帧才填上内容，冷启动看着会闪一下。commitNow 在 onCreate 里同步执行完，
+            // 首帧就是带内容的画面。此处没有 addToBackStack，也不在事务执行过程中，符合 commitNow 的使用前提。
+            fm.beginTransaction()
+                    .replace(android.R.id.content, new NavigationDrawerFragment(), NavigationDrawerFragment.class.getSimpleName())
+                    .commitNow();
         }
 
     }

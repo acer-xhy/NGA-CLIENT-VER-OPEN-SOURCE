@@ -11,6 +11,17 @@
         <item name="android:windowBackground">@color/window_background</item>
     </style>
 
+    <!--
+        启动窗口专用主题。清单里的主题只决定系统绘制的启动画面（Android 12+ 的 splash），
+        运行时主题由 BaseActivity.updateThemeUi() 按设置切换，两者互相独立。
+        之前这里挂的是固定的浅色 AppTheme，夜间模式启动时系统先用浅色 windowBackground
+        画一屏，Activity 起来后才变深，表现为白闪一帧。
+        改成 DayNight 后 window_background 会取 values-night 的深色，系统夜间下不再闪。
+    -->
+    <style name="AppThemeLaunch" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+    </style>
+
 
     <style name="AppThemeDayNightBrown" parent="@style/AppThemeDayNight">
         <item name="colorPrimary">@color/colorPrimaryBrown</item>
