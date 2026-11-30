@@ -698,6 +698,25 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
         mOnFirstContentReady = callback;
     }
 
+    /**
+     * 把「原生楼层第一次画出来」接到 Fragment 的撤 loading 回调上。
+     *
+     * WebView 楼层靠 onPageCommitVisible 通知，原生楼层没有这个事件；不接这一路的话，
+     * 整页都是原生楼层时首帧信号永远不来，只能等 Fragment 的兜底超时，缓存命中也要空等。
+     */
+    private void bindFirstContentReady(NgaAstPostView astView) {
+        if (mOnFirstContentReady == null) {
+            astView.setOnFirstDrawListener(null);
+            return;
+        }
+        astView.setOnFirstDrawListener(() -> {
+            Runnable callback = mOnFirstContentReady;
+            if (callback != null) {
+                callback.run();
+            }
+        });
+    }
+
     private LocalWebView createLocalWebView() {
         LocalWebView localWebView = new LocalWebView(mContext);
         localWebView.setOnFirstFrameListener(() -> {
@@ -722,6 +741,7 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
             if (holder.contentTV != null) {
                 holder.contentTV.setVisibility(View.GONE);
             }
+            bindFirstContentReady(holder.astView);
             return;
         }
         if (holder.astView != null) {

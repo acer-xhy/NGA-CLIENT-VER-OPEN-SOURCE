@@ -436,16 +436,17 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
 
         mThreadInfo = data;
         if (mLoadingView != null && mLoadingView.isShown()) {
-            // 缓存先上屏时先别撤 loading：等第一屏正文 WebView 真正画出内容再撤。
-            // 正文是 WebView 渲染的，从绑上到首帧要 150~470ms，直接撤遮罩就会看到
-            // 楼层骨架已经在了、正文区还是空白，然后内容突然填上——就是"闪一下"。
+            // 缓存先上屏时先别撤 loading：等第一屏正文真正画出内容再撤。
+            // 正文有两条渲染路径：原生楼层靠 NgaAstPostView 的首次绘制回调，
+            // WebView 楼层靠 onPageCommitVisible，两条都会经过 Adapter 转到这个回调上。
+            // 直接撤遮罩的话，楼层骨架已经在、正文还空着，内容随后突然填上——就是"闪一下"。
             mRevealOnFirstFrame = () -> {
                 if (mLoadingView != null && mLoadingView.isShown()) {
                     hideLoadingView();
                 }
             };
             mArticleAdapter.setOnFirstContentReady(mRevealOnFirstFrame);
-            // 兜底：整页都是纯文本（没有 WebView）、或首帧回调没来，也不能一直转圈
+            // 兜底：整页纯文本（没有正文 View）、或回调始终没来，也不能一直转圈
             mListView.removeCallbacks(mRevealOnFirstFrame);
             mListView.postDelayed(mRevealOnFirstFrame, REVEAL_TIMEOUT_MS);
         }

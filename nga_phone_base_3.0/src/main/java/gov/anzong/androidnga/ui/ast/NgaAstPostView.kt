@@ -1,6 +1,7 @@
 package gov.anzong.androidnga.ui.ast
 
 import android.content.Context
+import android.graphics.Canvas
 import android.util.AttributeSet
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -136,5 +137,24 @@ class NgaAstPostView @JvmOverloads constructor(
 
     fun setDocument(value: NgaDocument?) {
         currentPost = value?.let { NgaAstPost(it, null) }
+    }
+
+    /**
+     * 第一次把内容真正画到屏幕上的回调，只触发一次。
+     *
+     * 原生楼层没有 WebView 的 onPageCommitVisible，撤 loading 时如果没有这个信号，
+     * 就只能等外层 Fragment 的兜底超时，缓存命中的帖子会白白多等近一秒。
+     */
+    private var firstDrawListener: Runnable? = null
+
+    fun setOnFirstDrawListener(listener: Runnable?) {
+        firstDrawListener = listener
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        val listener = firstDrawListener ?: return
+        firstDrawListener = null
+        listener.run()
     }
 }
