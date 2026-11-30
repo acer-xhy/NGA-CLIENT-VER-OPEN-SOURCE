@@ -215,6 +215,14 @@ object NgaAstParser {
     private fun parseAttributes(tag: String, attrRaw: String): Map<String, String> {
         if (attrRaw.isBlank()) return emptyMap()
 
+        // NGA 的表格单元格有两种写法，都不是 key=value：
+        //   [td30] / [td1]                —— 只有宽度
+        //   [td colspan2 width30]         —— 空格分隔的 flag
+        // 统一在这里归一成 attributes，渲染层才能按同一套键取值。
+        if (tag == "td" || tag == "th") {
+            parseTableAttributes(attrRaw)?.let { return it }
+        }
+
         if (attrRaw.startsWith("=")) {
             val value = attrRaw.substring(1).trim()
             return when (tag) {
@@ -247,6 +255,32 @@ object NgaAstParser {
     private fun parseFlags(attrRaw: String): List<String> {
         if (attrRaw.isBlank() || attrRaw.startsWith("=")) return emptyList()
         return attrRaw.split(Regex("\\s+")).filter { it.isNotBlank() && !it.contains('=') }
+    }
+
+    private val TABLE_ATTR_REGEX = Regex("(colspan|rowspan|width)\\s*=?\\s*(\\d+)", RegexOption.IGNORE_CASE)
+
+    /**
+     * 把 `[td ...]` 后面那串归一成 attributes。
+     * 返回 null 表示不是表格写法，交给通用的 key=value 分支。
+     */
+    private fun parseTableAttributes(attrRaw: String): Map<String, String>? {
+        if (attrRaw.isBlank()) return emptyMap()
+        if (attrRaw.startsWith("=")) return null
+
+        val result = linkedMapOf<String, String>()
+        var matched = false
+        attrRaw.split(Regex("\\s+")).forEach { token ->
+            if (token.isEmpty()) return@forEach
+            val direct = TABLE_ATTR_REGEX.matchEntire(token)
+            if (direct != null) {
+                result[direct.groupValues[1].lowercase()] = direct.groupValues[2]
+                matched = true
+            } else if (token.all { it.isDigit() }) {
+                result["width"] = token
+                matched = true
+            }
+        }
+        return if (matched) result else null
     }
 
     private fun tokenOf(inside: String, raw: String): Token? {
