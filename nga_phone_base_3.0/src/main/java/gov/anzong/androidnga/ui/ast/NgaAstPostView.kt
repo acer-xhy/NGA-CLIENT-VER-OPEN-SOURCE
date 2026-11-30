@@ -5,11 +5,13 @@ import android.util.AttributeSet
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -22,6 +24,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.client.androidnga.core.ast.NgaDocument
@@ -34,6 +38,9 @@ import sp.phone.theme.ThemeManager
  *
  * 先用 AbstractComposeView 做阶段 1 的接入验证；后续把整个楼层列表迁到 LazyColumn 时，
  * 可以直接复用 [NgaAstContent]，不再为每个楼层单独创建 ComposeView。
+ *
+ * 楼层内的顺序与 WebView 侧 `HtmlConvertFactory` + `HtmlBuilder` 一致：
+ * 标题 → 正文 → 楼中楼 → 附件 → 签名 → 投票。
  */
 class NgaAstPostView @JvmOverloads constructor(
     context: Context,
@@ -51,15 +58,23 @@ class NgaAstPostView @JvmOverloads constructor(
         val base = if (night) darkColorScheme() else lightColorScheme()
         val scheme = base.copy(primary = accent, tertiary = accent)
         val textColor = colorResource(R.color.web_text_color)
-        val contentSize = PhoneConfiguration.getInstance().topicContentSize.sp
+        // WebView 侧正文是 CSS 的 24px 再乘上 setTextZoom(默认 70%)，实际只有 16.8px。
+        // 原生如果直接拿 24sp，混排时两种楼层字号会差出四成，一眼就能看出割裂。
+        // 所以这里跟 WebView 走同一套：正文设置值 × 文字缩放比例。
+        val configuration = PhoneConfiguration.getInstance()
+        val contentSize =
+            (configuration.topicContentSize * configuration.webViewTextZoom / 100f).sp
+        val emoticonSize = PhoneConfiguration.getInstance().emoticonSize
+        // 行高交给字体度量：WebView 的 body 没有设 line-height，走的是 CSS 的 normal，
+        // 也就是浏览器按同一套系统字体算出来的行距。原生显式给倍数反而会偏。
         val contentStyle = MaterialTheme.typography.bodyMedium.copy(
             fontSize = contentSize,
-            lineHeight = (contentSize.value * 1.4f).sp
+            lineHeight = TextUnit.Unspecified,
         )
         val signatureSize = (contentSize.value - 2f).coerceAtLeast(12f)
         val signatureStyle = MaterialTheme.typography.bodySmall.copy(
             fontSize = signatureSize.sp,
-            lineHeight = (signatureSize * 1.4f).sp
+            lineHeight = TextUnit.Unspecified,
         )
         val post = currentPost
 
@@ -67,7 +82,25 @@ class NgaAstPostView @JvmOverloads constructor(
             CompositionLocalProvider(LocalContentColor provides textColor) {
                 if (post != null) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        NgaAstContent(post.content, textStyle = contentStyle)
+                        // 对应 WebView 模板的 div.title：只加粗，字号与正文一致
+                        post.subject?.let { subject ->
+                            Text(
+                                text = subject,
+                                style = contentStyle.copy(fontWeight = FontWeight.Bold),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+
+                        NgaAstContent(
+                            document = post.content,
+                            textStyle = contentStyle,
+                            baseFontPx = contentSize.value,
+                            emoticonSize = emoticonSize,
+                        )
+
+                        CommentsBlock(post.comments, contentStyle)
+                        AttachmentBlock(post.attachments, contentStyle)
+
                         if (PhoneConfiguration.getInstance().isShowSignature && post.signature != null) {
                             Box(
                                 modifier = Modifier
@@ -80,12 +113,17 @@ class NgaAstPostView @JvmOverloads constructor(
                                 LocalContentColor provides textColor.copy(alpha = 0.65f)
                             ) {
                                 NgaAstContent(
-                                    post.signature,
+                                    document = post.signature,
                                     contentPadding = 8.dp,
-                                    textStyle = signatureStyle
+                                    textStyle = signatureStyle,
+                                    baseFontPx = signatureSize,
+                                    emoticonSize = emoticonSize,
                                 )
                             }
                         }
+
+                        post.vote?.let { VoteBlock(it, contentStyle) }
+                        Spacer(modifier = Modifier.height(4.dp))
                     }
                 }
             }

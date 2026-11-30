@@ -47,6 +47,12 @@ public class TopicCacheTask {
 
     private static final int CONFIRM_PAGE_THRESHOLD = 40;
 
+    /**
+     * 楼层数上限。超过这个数的帖子（典型是几万回复的热帖、广告贴）不主动缓存：
+     * 逐页请求耗时极长，落库体积也大，统计和日常使用都没必要整帖留存。
+     */
+    public static final int MAX_POSTS_FOR_CACHE = 500;
+
     private static final long REQUEST_TIMEOUT_MS = 30_000L;
 
     private static final long CONFIRM_TIMEOUT_MS = 120_000L;
@@ -65,8 +71,8 @@ public class TopicCacheTask {
         /** 每写完一页回调一次 */
         void onProgress(int page, int cachedPages, int totalPages);
 
-        /** 页数超过阈值，需要界面确认是否继续 */
-        void onNeedConfirm(int totalPages, ConfirmCallback callback);
+        /** 页数或楼数超过阈值，需要界面确认是否继续；totalRows 小于 0 表示探测不到总楼数 */
+        void onNeedConfirm(int totalPages, int totalRows, ConfirmCallback callback);
 
         void onFinished(boolean cancelled, int cachedPages, String message);
     }
@@ -187,7 +193,8 @@ public class TopicCacheTask {
                 totalPages = Math.max(maxCached, 1);
             }
 
-            if (totalPages > CONFIRM_PAGE_THRESHOLD && !confirmLargeTask(totalPages)) {
+            if ((totalRows > MAX_POSTS_FOR_CACHE || totalPages > CONFIRM_PAGE_THRESHOLD)
+                    && !confirmLargeTask(totalPages, totalRows)) {
                 finish(true, cachedPages, "已取消");
                 return;
             }
@@ -431,7 +438,7 @@ public class TopicCacheTask {
         }
     }
 
-    private boolean confirmLargeTask(int totalPages) {
+    private boolean confirmLargeTask(int totalPages, int totalRows) {
         final CountDownLatch latch = new CountDownLatch(1);
         final AtomicBoolean proceed = new AtomicBoolean(false);
         mMainHandler.post(() -> {
@@ -441,7 +448,7 @@ public class TopicCacheTask {
                 proceed.set(true);
                 latch.countDown();
             } else {
-                listener.onNeedConfirm(totalPages, result -> {
+                listener.onNeedConfirm(totalPages, totalRows, result -> {
                     proceed.set(result);
                     latch.countDown();
                 });

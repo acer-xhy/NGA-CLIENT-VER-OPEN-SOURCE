@@ -534,6 +534,10 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
             FrameLayout.LayoutParams astParams = new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
+            // 与 WebView 楼层保持同一套左右边距，否则原生楼和回退楼混排时会左右错开
+            int halfMargin = parent.getContext().getResources().getDimensionPixelSize(R.dimen.material_standard_half);
+            astParams.setMarginStart(halfMargin);
+            astParams.setMarginEnd(halfMargin);
             viewHolder.astView.setLayoutParams(astParams);
             viewHolder.contentContainer.addView(viewHolder.astView);
         } else {

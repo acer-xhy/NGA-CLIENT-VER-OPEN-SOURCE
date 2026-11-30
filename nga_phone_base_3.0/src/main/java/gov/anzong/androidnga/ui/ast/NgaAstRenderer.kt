@@ -1,27 +1,32 @@
 package gov.anzong.androidnga.ui.ast
 
+import android.graphics.drawable.Drawable
+import android.view.ViewGroup
+import android.widget.ImageView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,7 +35,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.Placeholder
@@ -39,9 +45,9 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
@@ -49,18 +55,25 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.bumptech.glide.Glide
+import com.bumptech.glide.request.target.CustomTarget
+import com.bumptech.glide.request.transition.Transition
 import com.client.androidnga.core.ast.MediaKind
 import com.client.androidnga.core.ast.NgaDocument
 import com.client.androidnga.core.ast.NgaNode
 import com.justwen.androidnga.ui.compose.widget.GlideAsyncImage
 import gov.anzong.androidnga.Utils
 import gov.anzong.androidnga.core.decode.ForumEmoticonDecoder
+import kotlin.math.roundToInt
 
 /**
  * 原生正文渲染器：只处理 [NgaDocument] 的语义节点，不解释 HTML/CSS。
  *
- * 表格是近似渲染：`colspan` 用 weight 合并，`rowspan` 不跨行；
- * 样式标签只映射颜色、字号、粗斜体、下划线/删除线和对齐。
+ * 布局目标是与 WebView 侧 `style.css` 对齐，所以这里刻意不引入「更好看」的间距与配色，
+ * 而是照抄浏览器会算出来的结果：块与块之间不加 margin，行间距由 `\n` 和字体度量决定。
+ *
+ * 表格只支持 `colspan` 与 `width`；`rowspan` 由 [NgaAstRenderPolicy] 判给 WebView。
  */
 @Composable
 fun NgaAstContent(
@@ -68,24 +81,34 @@ fun NgaAstContent(
     modifier: Modifier = Modifier,
     contentPadding: Dp = 8.dp,
     textStyle: TextStyle = MaterialTheme.typography.bodyMedium,
+    baseFontPx: Float = NgaAstStyles.BODY_FONT_PX,
+    emoticonSize: Int = 20,
 ) {
+    val config = remember(baseFontPx, emoticonSize) { AstConfig(baseFontPx, emoticonSize) }
     SelectionContainer {
         Column(
             modifier = modifier
                 .fillMaxWidth()
                 .padding(horizontal = contentPadding, vertical = 4.dp)
         ) {
-            RenderNodes(document.nodes, textStyle)
+            CompositionLocalProvider(LocalAstConfig provides config) {
+                RenderNodes(document.nodes, textStyle)
+            }
         }
     }
 }
+
+/** 行内渲染需要的两个外部参数：百分比字号的基准值、表情图宽度 */
+internal data class AstConfig(val baseFontPx: Float, val emoticonSize: Int)
+
+private val LocalAstConfig = compositionLocalOf { AstConfig(NgaAstStyles.BODY_FONT_PX, 20) }
 
 private sealed class Chunk {
     data class Inline(val nodes: List<NgaNode>) : Chunk()
     data class Block(val node: NgaNode) : Chunk()
 }
 
-private class InlineTextResult(
+internal class InlineTextResult(
     val text: AnnotatedString,
     val inlineContent: Map<String, InlineTextContent>,
 )
@@ -93,99 +116,79 @@ private class InlineTextResult(
 data class NgaAstPost(
     val content: NgaDocument,
     val signature: NgaDocument?,
+    /** 楼层标题，对应 WebView 模板里的 div.title，只加粗、不放大字号 */
+    val subject: String? = null,
+    /** 楼中楼，对应 html_comment_template.html 里的评论表 */
+    val comments: List<NgaAstComment> = emptyList(),
+    /** 附件列表，对应 HtmlAttachmentBuilder 的附件表 */
+    val attachments: List<NgaAstAttachment> = emptyList(),
+    /** 投票结果，对应 HtmlVoteBuilder 拼出的那段 */
+    val vote: NgaAstVote? = null,
 )
+
+/** 楼中楼的一条：头像 + 加粗作者(时间) + 正文 */
+data class NgaAstComment(
+    val author: String?,
+    val avatarUrl: String?,
+    val postTime: String?,
+    val content: NgaDocument?,
+)
+
+/** 附件：图片给缩略图，音视频给文件名 */
+data class NgaAstAttachment(
+    val label: String,
+    val url: String,
+    val thumbUrl: String?,
+    /** 图片附件在帖内直接画缩略图（WebView 里是「点击显示附件」按钮，点了也是内联出图） */
+    val isImage: Boolean = false,
+)
+
+/** 投票结果，[lines] 已经是最终要显示的文字行 */
+data class NgaAstVote(val lines: List<String>)
 
 private val BLOCK_TAGS = setOf(
     "quote", "collapse", "table", "list", "code", "align", "img",
     "flash", "video", "audio", "hr"
 )
 
-private val SUPPORTED_TAGS = setOf(
-    "b", "i", "u", "del", "color", "size", "url", "link",
-    "uid", "tid", "pid", "at", "dice", "align",
-    "quote", "collapse", "table", "tr", "td", "th",
-    "list", "*", "code", "img", "flash", "video", "audio", "hr"
-)
-
 @Composable
-private fun RenderNodes(nodes: List<NgaNode>, textStyle: TextStyle) {
+internal fun RenderNodes(nodes: List<NgaNode>, textStyle: TextStyle) {
     val chunks = remember(nodes) { buildChunks(nodes) }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    // div style='text-align:xxx' 影响的是行内文字对齐，不是块的位置，
+    // 所以往下传的是 TextStyle.textAlign，而不是 Column 的 horizontalAlignment。
+    val align = LocalTextAlign.current
+    val effective = if (align != null) textStyle.copy(textAlign = align) else textStyle
+    Column {
         chunks.forEach { chunk ->
             when (chunk) {
                 is Chunk.Inline -> {
                     val inline = buildInlineText(chunk.nodes)
                     if (inline.text.isNotEmpty()) {
-                        InlineLines(inline, textStyle)
+                        Text(
+                            text = inline.text,
+                            inlineContent = inline.inlineContent,
+                            style = effective,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
-                is Chunk.Block -> RenderBlock(chunk.node, textStyle)
+                is Chunk.Block -> RenderBlock(chunk.node, effective)
             }
         }
     }
-}
-
-@Composable
-private fun InlineLines(inline: InlineTextResult, textStyle: TextStyle) {
-    val lines = remember(inline.text) { splitAnnotatedLines(inline.text) }
-    Column {
-        lines.forEach { line ->
-            if (line.text.isEmpty()) {
-                Spacer(Modifier.height(18.dp))
-            } else if (inline.inlineContent.isEmpty()) {
-                Box(Modifier.fillMaxWidth()) {
-                    Text(
-                        text = line,
-                        style = textStyle,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            } else {
-                Box(Modifier.fillMaxWidth()) {
-                    Text(
-                        text = line,
-                        inlineContent = inline.inlineContent,
-                        style = textStyle,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * 把 AnnotatedString 按换行拆成单行。
- *
- * 不在一个 Text 里塞多行：部分 Compose 版本在 AbstractComposeView + SelectionContainer
- * 组合下会出现多行文本测量/排版异常（表现为换行被摊成竖列）。拆成单行 Text 后，
- * 每一行都走已验证的正常路径，同时保留 span 和 inlineContent。
- */
-private fun splitAnnotatedLines(text: AnnotatedString): List<AnnotatedString> {
-    val raw = text.text
-    if (!raw.contains('\n')) return listOf(text)
-
-    val result = mutableListOf<AnnotatedString>()
-    var start = 0
-    raw.indices.forEach { index ->
-        if (raw[index] == '\n') {
-            result.add(text.subSequence(start, index))
-            start = index + 1
-        }
-    }
-    if (start < raw.length) {
-        result.add(text.subSequence(start, raw.length))
-    } else if (result.isEmpty()) {
-        result.add(AnnotatedString(""))
-    }
-    return result
 }
 
 private fun buildChunks(nodes: List<NgaNode>): List<Chunk> {
     val result = mutableListOf<Chunk>()
     val inline = mutableListOf<NgaNode>()
+    var afterBlock = false
 
-    fun flushInline() {
+    fun flush(trimTrailingBreak: Boolean) {
+        if (trimTrailingBreak) {
+            while (inline.isNotEmpty() && inline.last() is NgaNode.Break) {
+                inline.removeAt(inline.lastIndex)
+            }
+        }
         if (inline.isNotEmpty()) {
             result.add(Chunk.Inline(inline.toList()))
             inline.clear()
@@ -194,17 +197,31 @@ private fun buildChunks(nodes: List<NgaNode>): List<Chunk> {
 
     nodes.forEach { node ->
         if (isBlockNode(node)) {
-            flushInline()
+            // 块级元素本身就从新的一行开始，前后那一个换行不该再各贡献一个空行
+            flush(trimTrailingBreak = true)
             result.add(Chunk.Block(node))
+            afterBlock = true
+        } else if (afterBlock && node is NgaNode.Break) {
+            afterBlock = false
         } else {
+            afterBlock = false
             inline.add(node)
         }
     }
-    flushInline()
+    flush(trimTrailingBreak = false)
     return result
 }
 
-private fun isBlockNode(node: NgaNode): Boolean {
+/** 去掉列表项、表格单元格这类容器首尾多余的空行 */
+internal fun trimEdgeBreaks(nodes: List<NgaNode>): List<NgaNode> {
+    var start = 0
+    var end = nodes.size
+    while (start < end && nodes[start] is NgaNode.Break) start++
+    while (end > start && nodes[end - 1] is NgaNode.Break) end--
+    return if (start == 0 && end == nodes.size) nodes else nodes.subList(start, end)
+}
+
+internal fun isBlockNode(node: NgaNode): Boolean {
     return when (node) {
         is NgaNode.Image, is NgaNode.Media -> true
         is NgaNode.Tagged -> node.tag in BLOCK_TAGS
@@ -222,163 +239,140 @@ private fun RenderBlock(node: NgaNode, textStyle: TextStyle) {
             "collapse" -> CollapseBlock(node, textStyle)
             "table" -> TableBlock(node, textStyle)
             "list" -> ListBlock(node, textStyle)
-            "code" -> CodeBlock(node)
+            "code" -> CodeBlock(node, textStyle)
             "align" -> AlignBlock(node, textStyle)
-            else -> {
-                // img/flash/video/audio 等没有升级成专门节点时，至少把内容显示出来。
-                val inline = buildInlineText(listOf(node))
-                if (inline.text.isNotEmpty()) {
-                    Text(
-                        text = inline.text,
-                        inlineContent = inline.inlineContent,
-                        style = textStyle,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
+            else -> RenderInlineOnly(node, textStyle)
         }
-        else -> {
-            val inline = buildInlineText(listOf(node))
-            if (inline.text.isNotEmpty()) {
-                Text(
-                    text = inline.text,
-                    inlineContent = inline.inlineContent,
-                    style = textStyle,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
+        else -> RenderInlineOnly(node, textStyle)
     }
 }
 
 @Composable
-private fun QuoteBlock(node: NgaNode.Tagged, textStyle: TextStyle) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(IntrinsicSize.Min)
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
-            .padding(vertical = 6.dp, horizontal = 8.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .width(3.dp)
-                .fillMaxHeight()
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+private fun RenderInlineOnly(node: NgaNode, textStyle: TextStyle) {
+    val inline = buildInlineText(listOf(node))
+    if (inline.text.isNotEmpty()) {
+        Text(
+            text = inline.text,
+            inlineContent = inline.inlineContent,
+            style = textStyle,
+            modifier = Modifier.fillMaxWidth()
         )
-        Spacer(Modifier.width(8.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            RenderNodes(node.children, textStyle)
-        }
     }
 }
 
+/**
+ * `div.quote`：1px #888 边框 + 10px 内边距，背景色在 light / dark 两份 css 里分别给值。
+ * 没有外边距，也不要左侧竖条——WebView 里没有这个。
+ */
+@Composable
+private fun QuoteBlock(node: NgaNode.Tagged, textStyle: TextStyle) {
+    val dark = NgaAstStyles.isDark()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(NgaAstStyles.quoteBackground(dark))
+            .border(NgaAstStyles.HAIRLINE, NgaAstStyles.QUOTE_BORDER)
+            .padding(10.dp)
+    ) {
+        RenderNodes(node.children, textStyle)
+    }
+}
+
+/**
+ * `[code]` 在 WebView 里复用的是同一套 quote 样式，前面加一个 `Code:` 前缀，
+ * 并没有等宽字体。这里照抄，不额外美化。
+ */
+@Composable
+private fun CodeBlock(node: NgaNode.Tagged, textStyle: TextStyle) {
+    val dark = NgaAstStyles.isDark()
+    // `Code:` 和内容首行是连排的，不是独立一行
+    val inline = buildInlineText(trimEdgeBreaks(node.children))
+    val body = buildAnnotatedString {
+        append("Code:")
+        append(inline.text)
+    }
+    Text(
+        text = body,
+        inlineContent = inline.inlineContent,
+        style = textStyle,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(NgaAstStyles.quoteBackground(dark))
+            .border(NgaAstStyles.HAIRLINE, NgaAstStyles.QUOTE_BORDER)
+            .padding(10.dp)
+    )
+}
+
+/**
+ * `[collapse]` 在 WebView 里是「原生 button + 一个默认隐藏的 div.collapse」，
+ * 展开后 div 才出现，并带 margin-top 5px。
+ */
 @Composable
 private fun CollapseBlock(node: NgaNode.Tagged, textStyle: TextStyle) {
     var expanded by remember(node) { mutableStateOf(false) }
-    val title = node.attributes["title"]?.takeIf { it.isNotBlank() } ?: "点击展开"
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
-            .clickable { expanded = !expanded }
-            .padding(8.dp)
-    ) {
+    val title = node.attributes["title"]?.takeIf { it.isNotBlank() }
+    val dark = NgaAstStyles.isDark()
+    val buttonText = if (expanded) {
+        if (title != null) "点击隐藏内容 : $title" else "点击隐藏内容"
+    } else {
+        if (title != null) "点击显示内容 : $title" else "点击显示内容"
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
         Text(
-            text = (if (expanded) "▼ " else "▶ ") + title,
-            color = MaterialTheme.colorScheme.primary,
-            style = MaterialTheme.typography.bodyMedium
+            text = buttonText,
+            // 浏览器 button 默认 13px，这里按 13/24 跟着正文一起缩放
+            fontSize = textStyle.fontSize * (NgaAstStyles.BUTTON_FONT_PX / NgaAstStyles.BODY_FONT_PX),
+            color = LocalContentColor.current,
+            modifier = Modifier
+                .background(
+                    NgaAstStyles.buttonBackground(dark),
+                    RoundedCornerShape(3.dp)
+                )
+                .border(1.dp, NgaAstStyles.BUTTON_BORDER, RoundedCornerShape(3.dp))
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 6.dp, vertical = 3.dp)
         )
         if (expanded) {
-            Spacer(Modifier.height(4.dp))
-            RenderNodes(node.children, textStyle)
-        }
-    }
-}
-
-@Composable
-private fun TableBlock(node: NgaNode.Tagged, textStyle: TextStyle) {
-    val rows = node.children.filterIsInstance<NgaNode.Tagged>().filter { it.tag == "tr" }
-    val loose = node.children.filterNot { it is NgaNode.Tagged && it.tag == "tr" }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        if (rows.isEmpty()) {
-            RenderNodes(loose, textStyle)
-        } else {
-            rows.forEach { row ->
-                val cells = row.children.filterIsInstance<NgaNode.Tagged>()
-                    .filter { it.tag == "td" || it.tag == "th" }
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    if (cells.isEmpty()) {
-                        Box(modifier = Modifier.padding(6.dp)) { RenderNodes(row.children, textStyle) }
-                    } else {
-                        cells.forEach { cell ->
-                            val span = cell.attributes["colspan"]?.toIntOrNull()?.coerceIn(1, 8) ?: 1
-                            Box(
-                                modifier = Modifier
-                                    .weight(span.toFloat())
-                                    .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
-                                    .padding(6.dp)
-                            ) {
-                                val inline = buildInlineText(cell.children)
-                                val cellStyle = if (cell.tag == "th") {
-                                    MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold)
-                                } else {
-                                    MaterialTheme.typography.bodySmall
-                                }
-                                Text(
-                                    text = inline.text,
-                                    inlineContent = inline.inlineContent,
-                                    style = cellStyle
-                                )
-                            }
-                        }
-                    }
-                }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = NgaAstStyles.COLLAPSE_MARGIN_TOP)
+                    .border(NgaAstStyles.HAIRLINE, NgaAstStyles.COLLAPSE_BORDER)
+                    .padding(NgaAstStyles.COLLAPSE_PADDING)
+            ) {
+                RenderNodes(trimEdgeBreaks(node.children), textStyle)
             }
         }
     }
 }
 
+/**
+ * `ul > li`：浏览器默认给 40px 的 padding-inline-start，圆点在内容左侧。
+ * `[list=1]` 之类没有在 WebView 里做有序处理（`ForumBasicDecoder` 统一转 `<ul>`），所以这里也只画圆点。
+ */
 @Composable
 private fun ListBlock(node: NgaNode.Tagged, textStyle: TextStyle) {
     val items = node.children.filterIsInstance<NgaNode.Tagged>().filter { it.tag == "*" }
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column {
         if (items.isEmpty()) {
             RenderNodes(node.children, textStyle)
         } else {
-            items.forEachIndexed { index, item ->
+            items.forEach { item ->
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = if (node.attributes["type"] == "1") "${index + 1}." else "•",
-                        style = textStyle,
-                        modifier = Modifier.width(22.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        RenderNodes(item.children, textStyle)
+                    Box(
+                        modifier = Modifier.width(NgaAstStyles.LIST_INDENT),
+                        contentAlignment = Alignment.CenterEnd
+                    ) {
+                        Text(text = "•", style = textStyle)
+                    }
+                    Box(modifier = Modifier.weight(1f)) {
+                        // `[*]xxx\n` 末尾那个换行只是分隔符，不该在项内再撑出一行
+                        RenderNodes(trimEdgeBreaks(item.children), textStyle)
                     }
                 }
             }
         }
     }
-}
-
-@Composable
-private fun CodeBlock(node: NgaNode.Tagged) {
-    val inline = buildInlineText(node.children)
-    Text(
-        text = inline.text,
-        inlineContent = inline.inlineContent,
-        fontFamily = FontFamily.Monospace,
-        style = MaterialTheme.typography.bodySmall,
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            .padding(8.dp)
-    )
 }
 
 @Composable
@@ -388,77 +382,190 @@ private fun AlignBlock(node: NgaNode.Tagged, textStyle: TextStyle) {
         "right" -> Alignment.End
         else -> Alignment.Start
     }
+    val textAlign = when (node.attributes["align"]?.lowercase()) {
+        "center" -> TextAlign.Center
+        "right" -> TextAlign.End
+        else -> TextAlign.Start
+    }
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = alignment
     ) {
-        RenderNodes(node.children, textStyle)
+        CompositionLocalProvider(LocalTextAlign provides textAlign) {
+            RenderNodes(node.children, textStyle)
+        }
     }
 }
 
+private val LocalTextAlign = compositionLocalOf<TextAlign?> { null }
+
+/**
+ * `img { max-width: 100% }`：按原始比例显示，小图不放大，大图缩到父宽。
+ *
+ * 用 `adjustViewBounds` 让 ImageView 自己按 bitmap 比例算高度；
+ * `maxWidth` 取父容器的实际像素宽，这样宽图会缩小、窄图保持原尺寸。
+ */
 @Composable
 private fun AstImage(node: NgaNode.Image) {
     val url = resolveImageUrl(node.url)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 96.dp, max = 420.dp)
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f))
-    ) {
+    val context = LocalContext.current
+    // 和 WebView 里点图一致：进 App 内的 ImageZoomActivity 看大图
+    Box(modifier = Modifier.clickable { openInAppGallery(context, arrayOf(url), url) }) {
+        AstRemoteImage(url = url)
+    }
+}
+
+/**
+ * 远程图片按原始比例内联显示，宽度不超过可用宽度。
+ *
+ * 正文图片和附件缩略图共用这一套：先 Glide 取回 intrinsic 尺寸再交给 Compose 算宽高，
+ * 不要丢给 ImageView 自己 adjustViewBounds，那样在 AndroidView 里会多出空白。
+ */
+@Composable
+internal fun AstRemoteImage(url: String) {
+    val context = LocalContext.current
+    var intrinsic by remember(url) { mutableStateOf<Pair<Int, Int>?>(null) }
+
+    DisposableEffect(url) {
+        val target = object : CustomTarget<Drawable>() {
+            override fun onResourceReady(resource: Drawable, transition: Transition<in Drawable>?) {
+                val w = resource.intrinsicWidth
+                val h = resource.intrinsicHeight
+                if (w > 0 && h > 0) intrinsic = w to h
+            }
+
+            override fun onLoadCleared(placeholder: Drawable?) = Unit
+        }
+        Glide.with(context).asDrawable().load(url).into(target)
+        onDispose { Glide.with(context.applicationContext).clear(target) }
+    }
+
+    val size = intrinsic ?: return
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val density = LocalDensity.current
+        val maxWidthDp = with(density) { constraints.maxWidth.toDp() }
+        val naturalWidthDp = with(density) { size.first.toDp() }
+        val widthDp = if (naturalWidthDp < maxWidthDp) naturalWidthDp else maxWidthDp
+        val heightDp = widthDp * (size.second.toFloat() / size.first)
         GlideAsyncImage(
             model = url,
-            contentDescription = "帖子图片",
-            modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp, max = 420.dp),
-            contentScale = androidx.compose.ui.layout.ContentScale.Fit
+            contentDescription = null,
+            modifier = Modifier.width(widthDp).height(heightDp),
+            contentScale = ContentScale.Fit,
         )
     }
 }
 
+/**
+ * `[flash=video]` / `[flash=audio]`：WebView 里是原生 video/audio 标签，
+ * 原生侧不内嵌播放器，做成外链卡片，点开交给系统。
+ */
 @Composable
 private fun AstMedia(node: NgaNode.Media) {
-    val uriHandler = LocalUriHandler.current
     val label = when (node.kind) {
         MediaKind.VIDEO -> "▶ 视频"
         MediaKind.AUDIO -> "♪ 音频"
         MediaKind.LINK -> "打开媒体"
     }
-    Text(
-        text = "$label：${node.url}",
-        color = MaterialTheme.colorScheme.primary,
-        style = MaterialTheme.typography.bodyMedium,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { uriHandler.openUri(node.url) }
-            .padding(vertical = 4.dp)
-    )
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Text(text = label, color = NgaAstStyles.LINK_COLOR, style = MaterialTheme.typography.bodyMedium)
+        AstLinkText(text = node.url, action = node.url)
+    }
 }
 
 @Composable
-private fun buildInlineText(nodes: List<NgaNode>): InlineTextResult {
-    val linkColor = MaterialTheme.colorScheme.primary
-    val diceColor = MaterialTheme.colorScheme.tertiary
+private fun AstLinkText(text: String, action: String) {
+    val annotated = buildAnnotatedString {
+        withLink(LinkAnnotation.Url(action, TextLinkStyles(SpanStyle(color = NgaAstStyles.LINK_COLOR)))) {
+            append(text)
+        }
+    }
+    Text(text = annotated, style = MaterialTheme.typography.bodyMedium)
+}
+
+/**
+ * 表情图的真实像素尺寸。
+ *
+ * WebView 侧的表情宽度不是统一写死的：模板 `<body onload="modifyEmotionSize()">` 只会给
+ * `class='emoticon'` 的图片设宽度，而这个 class 只出现在 ac / a2 两类的 HTML 模板里
+ * （见 ForumEmoticonDecoder 的 HTML_EMOTICON_ACNIANG 与 HTML_EMOTICON）。
+ * 换句话说：ac / a2 被拉到「表情尺寸」那个值，ng / pst / dt / pg 保持 PNG 原尺寸。
+ * 原生要照抄这个结果，就必须知道原图多大，所以这里按 assets 路径读一次并缓存。
+ */
+private object StickerMetrics {
+
+    private val cache = HashMap<String, Pair<Int, Int>>()
+
+    fun sizeOf(assetPath: String): Pair<Int, Int> {
+        cache[assetPath]?.let { return it }
+        val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        try {
+            gov.anzong.androidnga.base.util.ContextUtils.getContext().assets
+                .open(assetPath).use { stream ->
+                    android.graphics.BitmapFactory.decodeStream(stream, null, options)
+                }
+        } catch (e: Throwable) {
+            // assets 里没有这张图时按拿不到处理，调用方会退回表情尺寸那个方形
+        }
+        val result = if (options.outWidth > 0 && options.outHeight > 0) {
+            options.outWidth to options.outHeight
+        } else {
+            0 to 0
+        }
+        cache[assetPath] = result
+        return result
+    }
+}
+
+@Composable
+internal fun buildInlineText(nodes: List<NgaNode>): InlineTextResult {
+    val config = LocalAstConfig.current
     val stickerAssets = mutableMapOf<String, String>()
     collectStickerAssets(nodes, stickerAssets)
 
-    val inlineContent = stickerAssets.mapValues { (key, model) ->
+    // WebView 侧的表情尺寸规则（实测对齐）：
+    //   ac / a2 —— script.js 把 width 设成表情尺寸，height 由浏览器按原图比例算；
+    //   其它分类 —— 没有 emoticon class，保持 PNG 原宽高。
+    // Compose 的内联占位必须给出确定的宽高，所以这里把两种规则都算成具体 dp。
+    val emoticonSize = config.emoticonSize.coerceAtLeast(1)
+    val inlineContent = stickerAssets.mapValues { (key, assetPath) ->
+        val category = key.removePrefix("sticker:").substringBefore(':')
+        val forced = category == "ac" || category == "a2"
+        val (rawWidth, rawHeight) = StickerMetrics.sizeOf(assetPath)
+        val widthDp: Int
+        val heightDp: Int
+        if (forced) {
+            widthDp = emoticonSize
+            heightDp = if (rawWidth > 0 && rawHeight > 0) {
+                (emoticonSize * rawHeight.toFloat() / rawWidth).roundToInt().coerceAtLeast(1)
+            } else {
+                emoticonSize
+            }
+        } else if (rawWidth > 0 && rawHeight > 0) {
+            widthDp = rawWidth
+            heightDp = rawHeight
+        } else {
+            widthDp = emoticonSize
+            heightDp = emoticonSize
+        }
         InlineTextContent(
             Placeholder(
-                width = 20.sp,
-                height = 20.sp,
+                width = widthDp.sp,
+                height = heightDp.sp,
                 placeholderVerticalAlign = PlaceholderVerticalAlign.Center
             )
         ) {
             GlideAsyncImage(
-                model = model,
+                model = "file:///android_asset/$assetPath",
                 contentDescription = key,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(widthDp.dp, heightDp.dp),
                 contentScale = ContentScale.Fit
             )
         }
     }
 
     val text = buildAnnotatedString {
-        appendInline(nodes, SpanStyle(), linkColor, diceColor, stickerAssets)
+        appendInline(nodes, SpanStyle(), stickerAssets, config.baseFontPx)
     }
     return InlineTextResult(text, inlineContent)
 }
@@ -483,15 +590,15 @@ private fun stickerAsset(name: String): String? {
     val category = name.substring(0, separator)
     val emoticon = name.substring(separator + 1)
     val asset = ForumEmoticonDecoder.getEmoticonAsset(category, emoticon) ?: return null
-    return "file:///android_asset/$category/$asset"
+    // 只存 assets 相对路径，file:// 前缀由渲染处拼，StickerMetrics 读尺寸也用这个相对路径
+    return "$category/$asset"
 }
 
 private fun AnnotatedString.Builder.appendInline(
     nodes: List<NgaNode>,
     style: SpanStyle,
-    linkColor: Color,
-    diceColor: Color,
     stickerAssets: Map<String, String>,
+    baseFontPx: Float,
 ) {
     nodes.forEach { node ->
         when (node) {
@@ -505,12 +612,14 @@ private fun AnnotatedString.Builder.appendInline(
                     append("[${node.name.substringAfter(':')}]")
                 }
             }
-            is NgaNode.Mention -> withStyle(style.copy(color = linkColor)) {
+            is NgaNode.Mention -> withStyle(
+                style.copy(color = NgaAstStyles.LINK_COLOR, fontWeight = FontWeight.Bold)
+            ) {
                 append("@${node.name}")
             }
             is NgaNode.Image -> append("[图片]")
             is NgaNode.Media -> append("[媒体]")
-            is NgaNode.Tagged -> appendTaggedInline(node, style, linkColor, diceColor, stickerAssets)
+            is NgaNode.Tagged -> appendTaggedInline(node, style, stickerAssets, baseFontPx)
         }
     }
 }
@@ -518,63 +627,60 @@ private fun AnnotatedString.Builder.appendInline(
 private fun AnnotatedString.Builder.appendTaggedInline(
     node: NgaNode.Tagged,
     style: SpanStyle,
-    linkColor: Color,
-    diceColor: Color,
     stickerAssets: Map<String, String>,
+    baseFontPx: Float,
 ) {
     when (node.tag) {
         "b" -> withStyle(style.copy(fontWeight = FontWeight.Bold)) {
-            appendInline(node.children, style.copy(fontWeight = FontWeight.Bold), linkColor, diceColor, stickerAssets)
+            appendInline(node.children, style.copy(fontWeight = FontWeight.Bold), stickerAssets, baseFontPx)
         }
         "i" -> withStyle(style.copy(fontStyle = FontStyle.Italic)) {
-            appendInline(node.children, style.copy(fontStyle = FontStyle.Italic), linkColor, diceColor, stickerAssets)
+            appendInline(node.children, style.copy(fontStyle = FontStyle.Italic), stickerAssets, baseFontPx)
         }
         "u" -> withStyle(style.copy(textDecoration = TextDecoration.Underline)) {
-            appendInline(node.children, style.copy(textDecoration = TextDecoration.Underline), linkColor, diceColor, stickerAssets)
+            appendInline(node.children, style.copy(textDecoration = TextDecoration.Underline), stickerAssets, baseFontPx)
         }
         "del" -> withStyle(style.copy(textDecoration = TextDecoration.LineThrough)) {
-            appendInline(node.children, style.copy(textDecoration = TextDecoration.LineThrough), linkColor, diceColor, stickerAssets)
+            appendInline(node.children, style.copy(textDecoration = TextDecoration.LineThrough), stickerAssets, baseFontPx)
         }
         "color" -> {
-            val color = parseColor(node.attributes["color"] ?: node.attributes["value"])
+            val color = NgaAstCssColors.parse(node.attributes["color"] ?: node.attributes["value"])
             val next = if (color != null) style.copy(color = color) else style
-            withStyle(next) { appendInline(node.children, next, linkColor, diceColor, stickerAssets) }
+            withStyle(next) { appendInline(node.children, next, stickerAssets, baseFontPx) }
         }
         "size" -> {
-            val size = parseFontSize(node.attributes["size"] ?: node.attributes["value"])
+            val size = parseFontSize(node.attributes["size"] ?: node.attributes["value"], baseFontPx)
             val next = if (size != null) style.copy(fontSize = size) else style
-            withStyle(next) { appendInline(node.children, next, linkColor, diceColor, stickerAssets) }
+            withStyle(next) { appendInline(node.children, next, stickerAssets, baseFontPx) }
         }
         "url", "link" -> {
             val href = node.attributes["href"]?.takeIf { it.isNotBlank() } ?: node.childrenText()
             if (href.isNullOrBlank() || !href.startsWith("http")) {
-                appendInline(node.children, style, linkColor, diceColor, stickerAssets)
+                appendInline(node.children, style, stickerAssets, baseFontPx)
             } else {
                 withLink(
                     LinkAnnotation.Url(
                         url = href,
                         styles = TextLinkStyles(
-                            style = SpanStyle(
-                                color = linkColor,
-                                textDecoration = TextDecoration.Underline
-                            )
+                            style = SpanStyle(color = NgaAstStyles.LINK_COLOR)
                         )
                     )
                 ) {
-                    appendInline(node.children, style, linkColor, diceColor, stickerAssets)
+                    appendInline(node.children, style, stickerAssets, baseFontPx)
                 }
             }
         }
-        "uid", "tid", "pid", "at" -> withStyle(style.copy(color = linkColor)) {
-            appendInline(node.children, style.copy(color = linkColor), linkColor, diceColor, stickerAssets)
+        "uid", "tid", "pid", "at" -> {
+            val next = style.copy(color = NgaAstStyles.LINK_COLOR, fontWeight = FontWeight.Bold)
+            withStyle(next) { appendInline(node.children, next, stickerAssets, baseFontPx) }
         }
-        "dice" -> withStyle(style.copy(color = diceColor)) {
+        "dice" -> withStyle(style.copy(color = NgaAstStyles.LINK_COLOR)) {
             append("[")
-            appendInline(node.children, style, linkColor, diceColor, stickerAssets)
+            appendInline(node.children, style, stickerAssets, baseFontPx)
             append("]")
         }
-        "align" -> appendInline(node.children, style, linkColor, diceColor, stickerAssets)
-        else -> appendInline(node.children, style, linkColor, diceColor, stickerAssets)
+        "align" -> appendInline(node.children, style, stickerAssets, baseFontPx)
+        else -> appendInline(node.children, style, stickerAssets, baseFontPx)
     }
 }
 
@@ -597,37 +703,19 @@ private fun NgaNode.Tagged.childrenText(): String {
     return builder.toString().trim()
 }
 
-private fun parseFontSize(raw: String?): TextUnit? {
-    val value = raw?.trim()?.removePrefix("=")?.takeIf { it.isNotEmpty() } ?: return null
-    return if (value.endsWith("%")) {
-        val percent = value.dropLast(1).toFloatOrNull() ?: return null
-        (16f * percent / 100f).sp
-    } else {
-        val number = value.toFloatOrNull() ?: return null
-        if (number <= 7f) (10f + number * 2f).sp else number.sp
-    }
-}
-
-private fun parseColor(raw: String?): Color? {
-    val value = raw?.trim()?.removePrefix("=")?.takeIf { it.isNotEmpty() } ?: return null
-    if (value.startsWith("#")) {
-        return runCatching { Color(android.graphics.Color.parseColor(value)) }.getOrNull()
-    }
-    if (value.startsWith("rgb", ignoreCase = true)) {
-        return runCatching { Color(android.graphics.Color.parseColor(value)) }.getOrNull()
-    }
-    return when (value.lowercase()) {
-        "red" -> Color(0xFFFF4D4F.toInt())
-        "orange" -> Color(0xFFFFA940.toInt())
-        "yellow" -> Color(0xFFFFD666.toInt())
-        "green" -> Color(0xFF52C41A.toInt())
-        "blue" -> Color(0xFF1677FF.toInt())
-        "purple" -> Color(0xFF722ED1.toInt())
-        "gray", "grey" -> Color(0xFF8C8C8C.toInt())
-        "black" -> Color(0xFF000000.toInt())
-        "white" -> Color(0xFFFFFFFF.toInt())
-        else -> null
-    }
+/**
+ * `[size=n]` / `[size=n%]` 在 `ForumBasicDecoder` 里被转成 `font-size:n%`，
+ * 百分比相对 `body { font-size: 24px }`。所以这里必须按百分比算，
+ * 不能像以前那样拿 n 当像素值（`[size=150]` 会被算成 150sp）。
+ *
+ * 顺带说明一个已知差异：同一个 span 上 WebView 还设了 `line-height:n%`，
+ * 而 Compose 的行内 `SpanStyle` 改不了行高，这部分对不上，但只影响大字号段落。
+ */
+private fun parseFontSize(raw: String?, baseFontPx: Float): TextUnit? {
+    val value = raw?.trim()?.removePrefix("=")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val percent = value.removeSuffix("%").toFloatOrNull() ?: return null
+    if (percent <= 0f) return null
+    return (baseFontPx * percent / 100f).sp
 }
 
 private fun resolveImageUrl(raw: String): String {
@@ -639,59 +727,5 @@ private fun resolveImageUrl(raw: String): String {
         url.startsWith("./") -> Utils.getNGAHost() + url.removePrefix("./")
         url.startsWith("/") -> Utils.getNGAHost().removeSuffix("/") + url
         else -> Utils.getNGAHost() + url
-    }
-}
-
-/**
- * 判断某个楼层能否走原生渲染：结构字段为空、且 AST 不包含暂不支持的标签。
- * 这是阶段 1 的保守开关，后续可以逐项放开。
- */
-object NgaAstRenderPolicy {
-
-    @JvmStatic
-    fun canUseAst(row: com.client.androidnga.core.data.model.ThreadPostInfo): Boolean =
-        parsePostIfSupported(row) != null
-
-    /**
-     * 返回正文和签名的 AST；如果正文带评论/附件/投票/编辑信息，
-     * 或者正文、签名里有暂不支持的标签，则返回 null，让调用方回退 WebView。
-     */
-    @JvmStatic
-    fun parsePostIfSupported(row: com.client.androidnga.core.data.model.ThreadPostInfo): NgaAstPost? {
-        val raw = row.rawContent ?: return null
-        if (raw.isBlank()) return null
-        if (row.formatHtml.isNullOrBlank()) return null
-        if (!row.subject.isNullOrBlank()) return null
-        if (!row.alterInfo.isNullOrBlank()) return null
-        if (!row.vote.isNullOrBlank()) return null
-        if (row.comments.isNotEmpty()) return null
-        if (row.attachInfo.isNotEmpty()) return null
-        if (row.isComment) return null
-
-        val content = com.client.androidnga.core.ast.NgaAstParser.parse(raw)
-        if (!supports(content)) return null
-
-        val signature = row.signature
-            ?.takeIf { it.isNotBlank() }
-            ?.let { com.client.androidnga.core.ast.NgaAstParser.parse(it) }
-        if (signature != null && !supports(signature)) return null
-
-        return NgaAstPost(content, signature)
-    }
-
-    /**
-     * 只取正文 AST；签名支持情况由 [parsePostIfSupported] 统一判断。
-     */
-    @JvmStatic
-    fun parseIfSupported(row: com.client.androidnga.core.data.model.ThreadPostInfo): NgaDocument? =
-        parsePostIfSupported(row)?.content
-
-    @JvmStatic
-    fun supports(document: NgaDocument): Boolean = document.nodes.all { supportsNode(it) }
-
-    private fun supportsNode(node: NgaNode): Boolean = when (node) {
-        is NgaNode.Text, is NgaNode.Break, is NgaNode.Sticker, is NgaNode.Mention,
-        is NgaNode.Image, is NgaNode.Media -> true
-        is NgaNode.Tagged -> node.tag in SUPPORTED_TAGS && node.children.all { supportsNode(it) }
     }
 }
