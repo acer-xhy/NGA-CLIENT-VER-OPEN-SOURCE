@@ -210,6 +210,11 @@
         <activity android:screenOrientation="portrait" android:name=".activity.TopicCacheActivity" android:label="我的缓存" />
         <activity android:screenOrientation="portrait" android:name=".activity.ArticleCacheActivity" />
 
+        <activity
+            android:name=".activity.NgaAstSampleActivity"
+            android:label="正文渲染样张"
+            android:screenOrientation="portrait" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}"
