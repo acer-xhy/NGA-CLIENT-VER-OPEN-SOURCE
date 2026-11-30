@@ -89,6 +89,12 @@ android {
         def updateChannel = (project.findProperty('updateChannel') ?: 'stable').toString()
         buildConfigField "String", "UPDATE_CHANNEL", "\"${updateChannel}\""
 
+        // 桌面名称：preview 通道的测试包加后缀，避免和正式包在同一台机器上混在一起；
+        // 正式包仍引用原字符串资源，不改动既有展示。
+        manifestPlaceholders = [
+                appLabel: updateChannel == 'preview' ? 'NGA客户端开源版(测试)' : '@string/label_activity_main'
+        ]
+
         ndk {
             abiFilters 'arm64-v8a'
         }
