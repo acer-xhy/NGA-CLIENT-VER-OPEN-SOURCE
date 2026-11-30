@@ -17,6 +17,29 @@ import gov.anzong.androidnga.core.IHtmlConfigService
 class ThreadInfoParse() {
 
     companion object {
+        /**
+         * 附件域名兜底。
+         *
+         * `_ATTACH_BASE_VIEW` 在部分帖子（新版附件、不带附件基址的版面）里根本不返回，
+         * 解析出来就是 null，拼出的 URL 会变成 `http://null/attachments/xxx`。
+         * 兜底值必须跟网页版 `<head>` 里的 `__ATTACH_BASE_VIEW` 一致：`img.nga.cn`。
+         */
+        internal const val DEFAULT_ATTACH_HOST = "img.nga.cn"
+
+        /**
+         * 把 `_ATTACH_BASE_VIEW` / `attachPrefix` 归一成纯域名。
+         * 形如 `img.nga.178.com/attachments`、`//img.nga.178.com/...`、
+         * `https://img.nga.178.com/...` 都取第一段有效域名。
+         */
+        @JvmStatic
+        fun parseAttachHost(raw: String?): String {
+            if (raw.isNullOrBlank()) return DEFAULT_ATTACH_HOST
+            val host = raw.split("/").firstOrNull {
+                it.isNotBlank() && !it.equals("http:", true) && !it.equals("https:", true)
+            }
+            return host ?: DEFAULT_ATTACH_HOST
+        }
+
         @JvmStatic
         fun parse(rawData: String, config: IHtmlConfigService?): ThreadInfo? {
             return ThreadInfoParse().parseThreadInfo(rawData, config = config)
@@ -164,10 +187,7 @@ class ThreadInfoParse() {
         val global = JSONObject.parseObject(globalStr)
         val basicInfo = ThreadBasicInfo()
         val data = global.getString("_ATTACH_BASE_VIEW")
-        if (!data.isNullOrEmpty()) {
-            basicInfo.attachHost =
-                data.split("/".toRegex()).dropLastWhile { it.isEmpty() }.toTypedArray()[0]
-        }
+        basicInfo.attachHost = parseAttachHost(data)
         return basicInfo
     }
 

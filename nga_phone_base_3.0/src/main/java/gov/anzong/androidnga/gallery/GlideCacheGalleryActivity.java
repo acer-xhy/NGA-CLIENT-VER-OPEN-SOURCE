@@ -189,13 +189,10 @@ public class GlideCacheGalleryActivity extends BaseActivity implements GlideCach
 
     @Override
     public void onItemClick(int position) {
-        List<File> files = mAdapter.getAllFiles();
-        String[] paths = new String[files.size()];
-        for (int i = 0; i < files.size(); i++) {
-            paths[i] = files.get(i).getAbsolutePath();
-        }
+        // 只传位置，不传路径列表：缓存条目动辄几千张，全部绝对路径放进 Intent 会超过
+        // Binder 1MB 的传输上限，startActivity 直接抛 TransactionTooLargeException。
+        // 查看页按同一目录、同一排序重新读一遍，数据源与这里一致。
         Intent intent = new Intent(this, GlideCacheImageViewerActivity.class);
-        intent.putExtra(GlideCacheImageViewerActivity.EXTRA_PATHS, paths);
         intent.putExtra(GlideCacheImageViewerActivity.EXTRA_INDEX, position);
         startActivity(intent);
     }

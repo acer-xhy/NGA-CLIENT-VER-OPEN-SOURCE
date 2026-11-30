@@ -415,15 +415,21 @@ public class ArticleTabFragment extends BaseRxFragment {
             }
 
             @Override
-            public void onNeedConfirm(int totalPages, TopicCacheTask.ConfirmCallback callback) {
+            public void onNeedConfirm(int totalPages, int totalRows, TopicCacheTask.ConfirmCallback callback) {
                 // 回调已在主线程
                 if (getContext() == null) {
                     callback.confirm(false);
                     return;
                 }
+                boolean tooLarge = totalRows > TopicCacheTask.MAX_POSTS_FOR_CACHE;
+                String title = tooLarge ? "帖子过大，不建议缓存" : "本帖页数较多";
+                String message = tooLarge
+                        ? "本帖共 " + totalRows + " 楼（约 " + totalPages + " 页），逐页缓存耗时长、占用空间大，"
+                        + "统计和日常阅读一般用不到整帖留存。仍要缓存吗？"
+                        : "预计 " + totalPages + " 页，需要逐页请求，耗时较长。继续缓存吗？";
                 new AlertDialog.Builder(getContext())
-                        .setTitle("本帖页数较多")
-                        .setMessage("预计 " + totalPages + " 页，需要逐页请求，耗时较长。继续缓存吗？")
+                        .setTitle(title)
+                        .setMessage(message)
                         .setPositiveButton("继续", (d, w) -> callback.confirm(true))
                         .setNegativeButton("取消", (d, w) -> callback.confirm(false))
                         .setCancelable(false)

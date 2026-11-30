@@ -15,6 +15,7 @@ import org.apache.commons.io.FileUtils;
 
 import java.io.IOException;
 
+import gov.anzong.androidnga.BuildConfig;
 import gov.anzong.androidnga.NgaClientApp;
 import gov.anzong.androidnga.R;
 import gov.anzong.androidnga.activity.BaseActivity;
@@ -49,6 +50,26 @@ public class SettingsFragment extends BasePreferenceFragment implements Preferen
             return true;
         });
 
+        if (BuildConfig.DEBUG) {
+            addAstSampleEntry();
+        }
+
+    }
+
+    /** 调试入口：正文原生渲染的样张页，正式包不出现 */
+    private void addAstSampleEntry() {
+        if (findPreference("ast_render_sample") != null) {
+            return;
+        }
+        Preference sample = new Preference(requireContext());
+        sample.setKey("ast_render_sample");
+        sample.setTitle("正文渲染样张（调试）");
+        sample.setSummary("对比原生渲染与 WebView 回退混排的效果");
+        sample.setOnPreferenceClickListener(preference -> {
+            startActivity(new Intent(getActivity(), gov.anzong.androidnga.activity.NgaAstSampleActivity.class));
+            return true;
+        });
+        getPreferenceScreen().addPreference(sample);
     }
 
     private void showClearCacheDialog() {

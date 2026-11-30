@@ -110,9 +110,8 @@ class ThreadInfoAppParse {
 
     private fun parseBasicInfo(threadBean: ThreadAppBean): ThreadBasicInfo {
         val basicInfo = ThreadBasicInfo().apply {
-            attachHost =
-                threadBean.attachPrefix?.split("/".toRegex())?.dropLastWhile { it.isEmpty() }
-                    ?.toTypedArray()[0]
+            // attachPrefix 缺失时同样要兜底，否则附件 URL 会拼成 http://null/attachments/...
+            attachHost = ThreadInfoParse.parseAttachHost(threadBean.attachPrefix)
         }
         return basicInfo
     }

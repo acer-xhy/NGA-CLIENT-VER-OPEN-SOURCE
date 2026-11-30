@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.text.Html;
 import android.text.TextUtils;
+import android.util.SparseArray;
 import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -41,6 +42,9 @@ import com.client.androidnga.core.data.model.ClientModel;
 import com.client.androidnga.core.data.model.ThreadInfo;
 import com.client.androidnga.core.data.model.ThreadPostInfo;
 
+import gov.anzong.androidnga.ui.ast.NgaAstPost;
+import gov.anzong.androidnga.ui.ast.NgaAstPostView;
+import gov.anzong.androidnga.ui.ast.NgaAstRenderPolicy;
 import sp.phone.rxjava.BaseSubscriber;
 import sp.phone.rxjava.RxUtils;
 import sp.phone.theme.ThemeManager;
@@ -62,6 +66,8 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
 
     private static final int VIEW_TYPE_NATIVE_VIEW = 1;
 
+    private static final int VIEW_TYPE_AST_VIEW = 2;
+
     /** 查看缓存帖子时不允许点赞、回复等写操作 */
     public static final String CACHE_MODE_TIP = "当前是查看缓存模式，不支持交互";
 
@@ -78,6 +84,9 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
     private ThemeManager mThemeManager = ThemeManager.getInstance();
 
     private LocalWebView[] mLocalWebViews = new LocalWebView[20];
+
+    /** 已解析且确认可原生渲染的楼层；避免 getItemViewType 与 onBind 重复解析 */
+    private final SparseArray<NgaAstPost> mAstCache = new SparseArray<>();
 
     private View.OnClickListener mOnClientClickListener = new View.OnClickListener() {
         @Override
@@ -361,6 +370,8 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
 
         LocalWebView contentTV;
 
+        NgaAstPostView astView;
+
         FrameLayout contentContainer;
 
         TextView floorTv;
@@ -420,6 +431,7 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
     public void setData(ThreadInfo data) {
         List<ThreadPostInfo> oldList = mData == null ? null : mData.postInfoList;
         mData = data;
+        mAstCache.clear();
         List<ThreadPostInfo> newList = data == null ? java.util.Collections.emptyList() : data.postInfoList;
         if (oldList == null || oldList.isEmpty() || newList.isEmpty()) {
             notifyDataSetChanged();
@@ -482,7 +494,29 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
     @Override
     public int getItemViewType(int position) {
         ThreadPostInfo row = mData.postInfoList.get(position);
+        if (getAstPost(row) != null) {
+            return VIEW_TYPE_AST_VIEW;
+        }
         return TextUtils.isEmpty(row.formatHtml) ? VIEW_TYPE_NATIVE_VIEW : VIEW_TYPE_WEB_VIEW;
+    }
+
+    /**
+     * 缓存“可原生渲染”的判断结果。阶段 1 只接管结构简单的楼层和签名，
+     * 带评论、附件、投票或编辑信息的楼层继续走 WebView。
+     */
+    private NgaAstPost getAstPost(ThreadPostInfo row) {
+        if (row == null) {
+            return null;
+        }
+        NgaAstPost cached = mAstCache.get(row.pid);
+        if (cached != null) {
+            return cached;
+        }
+        NgaAstPost astPost = NgaAstRenderPolicy.parsePostIfSupported(row);
+        if (astPost != null) {
+            mAstCache.put(row.pid, astPost);
+        }
+        return astPost;
     }
 
     @Override
@@ -494,6 +528,18 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
         if (viewType == VIEW_TYPE_WEB_VIEW) {
             viewHolder.contentTextView.setVisibility(View.GONE);
             // viewHolder.contentTV.setVisibility(View.VISIBLE);
+        } else if (viewType == VIEW_TYPE_AST_VIEW) {
+            viewHolder.contentTextView.setVisibility(View.GONE);
+            viewHolder.astView = new NgaAstPostView(parent.getContext());
+            FrameLayout.LayoutParams astParams = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            // 与 WebView 楼层保持同一套左右边距，否则原生楼和回退楼混排时会左右错开
+            int halfMargin = parent.getContext().getResources().getDimensionPixelSize(R.dimen.material_standard_half);
+            astParams.setMarginStart(halfMargin);
+            astParams.setMarginEnd(halfMargin);
+            viewHolder.astView.setLayoutParams(astParams);
+            viewHolder.contentContainer.addView(viewHolder.astView);
         } else {
             viewHolder.contentTextView.setVisibility(View.VISIBLE);
             //  viewHolder.contentTV.setVisibility(View.GONE);
@@ -652,6 +698,25 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
         mOnFirstContentReady = callback;
     }
 
+    /**
+     * 把「原生楼层第一次画出来」接到 Fragment 的撤 loading 回调上。
+     *
+     * WebView 楼层靠 onPageCommitVisible 通知，原生楼层没有这个事件；不接这一路的话，
+     * 整页都是原生楼层时首帧信号永远不来，只能等 Fragment 的兜底超时，缓存命中也要空等。
+     */
+    private void bindFirstContentReady(NgaAstPostView astView) {
+        if (mOnFirstContentReady == null) {
+            astView.setOnFirstDrawListener(null);
+            return;
+        }
+        astView.setOnFirstDrawListener(() -> {
+            Runnable callback = mOnFirstContentReady;
+            if (callback != null) {
+                callback.run();
+            }
+        });
+    }
+
     private LocalWebView createLocalWebView() {
         LocalWebView localWebView = new LocalWebView(mContext);
         localWebView.setOnFirstFrameListener(() -> {
@@ -668,8 +733,24 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
     }
 
     private void onBindContentView(ArticleViewHolder holder, ThreadPostInfo row, int position) {
+        NgaAstPost ast = getAstPost(row);
+        if (ast != null && holder.astView != null) {
+            holder.astView.setPost(ast);
+            holder.astView.setVisibility(View.VISIBLE);
+            holder.contentTextView.setVisibility(View.GONE);
+            if (holder.contentTV != null) {
+                holder.contentTV.setVisibility(View.GONE);
+            }
+            bindFirstContentReady(holder.astView);
+            return;
+        }
+        if (holder.astView != null) {
+            holder.astView.setVisibility(View.GONE);
+        }
+
         String html = row.formatHtml;
         if (html != null) {
+            holder.contentTextView.setVisibility(View.GONE);
             if (mLocalWebViews != null) {
                 LocalWebView localWebView = mLocalWebViews[position];
                 if (localWebView == null) {

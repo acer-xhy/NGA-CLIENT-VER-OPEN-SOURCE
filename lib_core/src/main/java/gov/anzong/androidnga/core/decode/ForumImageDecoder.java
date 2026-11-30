@@ -32,7 +32,8 @@ public class ForumImageDecoder implements IForumDecoder {
 
     private static final String REPLACE_IMG_WITH_HTTP = "<a href='$1'><img src='$1'></a>";
 
-    private static final String NGA_ATTACHMENT_HOST = "img.nga.178.com";
+    // 跟网页版 __ATTACH_BASE_VIEW 保持一致；img.nga.178.com 在移动网络下常解析失败
+    private static final String NGA_ATTACHMENT_HOST = "img.nga.cn";
 
     @Override
     public String decode(String content) {

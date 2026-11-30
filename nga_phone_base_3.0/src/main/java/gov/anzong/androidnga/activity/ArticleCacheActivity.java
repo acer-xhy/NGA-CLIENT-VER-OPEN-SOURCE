@@ -181,8 +181,18 @@ public class ArticleCacheActivity extends BaseActivity {
             }
 
             @Override
-            public void onNeedConfirm(int totalPages, TopicCacheTask.ConfirmCallback callback) {
-                callback.confirm(true);
+            public void onNeedConfirm(int totalPages, int totalRows, TopicCacheTask.ConfirmCallback callback) {
+                if (totalRows <= TopicCacheTask.MAX_POSTS_FOR_CACHE) {
+                    callback.confirm(true);
+                    return;
+                }
+                new AlertDialog.Builder(ArticleCacheActivity.this)
+                        .setTitle("帖子过大，不建议缓存")
+                        .setMessage("本帖共 " + totalRows + " 楼（约 " + totalPages + " 页），逐页缓存耗时长、占用空间大。仍要继续吗？")
+                        .setPositiveButton("继续", (d, w) -> callback.confirm(true))
+                        .setNegativeButton("取消", (d, w) -> callback.confirm(false))
+                        .setCancelable(false)
+                        .show();
             }
 
             @Override

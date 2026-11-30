@@ -35,5 +35,8 @@ nga_phone_base_3.0/src/test/resources/nga_test_account.properties
 # 开发中的临时文件（崩溃日志、抓包样本、预览稿）集中在此，不入库
 /dev-tmp/
 
+# 开发阶段的设计与评估文档（功能清单、回归方案、设计如此清单、方案评估），只在本机留存
+/deliverables/
+
 # 工作空间规则只在本地生效，不入库（避免环境与流程细节随公开仓库外泄）
 AGENTS.md
