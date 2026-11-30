@@ -17,9 +17,13 @@ import com.bumptech.glide.request.RequestOptions;
 import com.github.chrisbanes.photoview.PhotoView;
 
 import java.io.File;
+import java.util.List;
 
 import gov.anzong.androidnga.R;
 import gov.anzong.androidnga.activity.BaseActivity;
+import gov.anzong.androidnga.base.util.ThreadUtils;
+import gov.anzong.androidnga.base.util.ToastUtils;
+import gov.anzong.androidnga.db.cache.CacheStorageRepository;
 
 /**
  * 缓存图片的大图查看：左右滑动切换，只读。
@@ -32,8 +36,6 @@ import gov.anzong.androidnga.activity.BaseActivity;
  */
 public class GlideCacheImageViewerActivity extends BaseActivity {
 
-    public static final String EXTRA_PATHS = "extra_paths";
-
     public static final String EXTRA_INDEX = "extra_index";
 
     /** 横滑翻页的触发宽度，取 ViewPager 宽度的 15%，避免误触。 */
@@ -41,7 +43,7 @@ public class GlideCacheImageViewerActivity extends BaseActivity {
 
     private static final float UNZOOMED_SCALE = 1.01f;
 
-    private String[] mPaths;
+    private List<File> mFiles;
 
     private ViewPager mViewPager;
 
@@ -60,15 +62,34 @@ public class GlideCacheImageViewerActivity extends BaseActivity {
         setContentView(R.layout.activity_image_zoom);
         setupToolbar();
 
-        mPaths = getIntent().getStringArrayExtra(EXTRA_PATHS);
-        if (mPaths == null || mPaths.length == 0) {
-            finish();
-            return;
-        }
-        int index = Math.max(0, Math.min(getIntent().getIntExtra(EXTRA_INDEX, 0), mPaths.length - 1));
+        loadFiles(Math.max(0, getIntent().getIntExtra(EXTRA_INDEX, 0)));
+    }
 
-        findViewById(R.id.progress).setVisibility(View.GONE);
+    /**
+     * 缓存条目多的时候上千张，调用方只传位置，这里按同一个目录、同一种排序重新读一遍，
+     * 跨进程只传一个 int，避免 Intent 超出 Binder 的传输上限。
+     */
+    private void loadFiles(int index) {
+        findViewById(R.id.progress).setVisibility(View.VISIBLE);
+        ThreadUtils.postOnSubThread(() -> {
+            List<File> files = CacheStorageRepository.INSTANCE.listGlideCacheFiles(getApplicationContext());
+            ThreadUtils.postOnMainThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (files.isEmpty()) {
+                    ToastUtils.error("缓存图片不存在或已被清理");
+                    finish();
+                    return;
+                }
+                findViewById(R.id.progress).setVisibility(View.GONE);
+                showPager(files, Math.min(index, files.size() - 1));
+            });
+        });
+    }
 
+    private void showPager(List<File> files, int index) {
+        mFiles = files;
         mAdapter = new LocalImageAdapter();
         mViewPager = findViewById(R.id.gallery);
         mViewPager.setAdapter(mAdapter);
@@ -84,7 +105,7 @@ public class GlideCacheImageViewerActivity extends BaseActivity {
     }
 
     private void updateTitle(int index) {
-        setTitle((index + 1) + " / " + mPaths.length);
+        setTitle((index + 1) + " / " + mFiles.size());
     }
 
     @Override
@@ -126,7 +147,7 @@ public class GlideCacheImageViewerActivity extends BaseActivity {
             return;
         }
         int target = dx < 0 ? current + 1 : current - 1;
-        if (target >= 0 && target < mPaths.length) {
+        if (target >= 0 && target < mFiles.size()) {
             mViewPager.setCurrentItem(target, true);
         }
     }
@@ -150,7 +171,7 @@ public class GlideCacheImageViewerActivity extends BaseActivity {
 
         @Override
         public int getCount() {
-            return mPaths.length;
+            return mFiles.size();
         }
 
         @NonNull
@@ -167,7 +188,7 @@ public class GlideCacheImageViewerActivity extends BaseActivity {
             int targetWidth = Math.min(metrics.widthPixels * 2, 4096);
             int targetHeight = Math.min(metrics.heightPixels * 2, 4096);
             Glide.with(photoView)
-                    .load(new File(mPaths[position]))
+                    .load(mFiles.get(position))
                     .diskCacheStrategy(DiskCacheStrategy.NONE)
                     .apply(RequestOptions.fitCenterTransform().override(targetWidth, targetHeight))
                     .into(photoView);
