@@ -501,8 +501,10 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
     }
 
     /**
-     * 缓存“可原生渲染”的判断结果。阶段 1 只接管结构简单的楼层和签名，
-     * 带评论、附件、投票或编辑信息的楼层继续走 WebView。
+     * 缓存“可原生渲染”的判断结果。是否可原生渲染统一由 NgaAstRenderPolicy 判定：
+     * 正文、标题、签名、楼中楼、附件、投票都已纳入原生渲染范围；
+     * 只有楼层本身是楼中楼展开项、缺少原始 HTML，或正文/签名/楼中楼里出现
+     * 不支持的标签、跨行单元格、表格套表格时，才回退 WebView。
      */
     private NgaAstPost getAstPost(ThreadPostInfo row) {
         if (row == null) {
