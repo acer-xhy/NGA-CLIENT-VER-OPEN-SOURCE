@@ -348,5 +348,11 @@ jobs:
           for id in $(gh release view "$PREVIEW" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].id'); do
             gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${id}" >/dev/null
           done
-          gh release upload "$PREVIEW" "$APK#preview.apk" "update-preview.json#update.json" --repo "$GITHUB_REPOSITORY"
+          # gh release upload 只认文件路径，没有「上传后改名」的选项，
+          # 所以先把两个文件复制成目标名字再传，资产名才会固定下来。
+          rm -rf preview-assets && mkdir -p preview-assets
+          cp "$APK" preview-assets/preview.apk
+          cp update-preview.json preview-assets/update.json
+          gh release upload "$PREVIEW" preview-assets/preview.apk preview-assets/update.json \
+            --repo "$GITHUB_REPOSITORY"
           gh release view "$PREVIEW" --json tagName,isPrerelease,assets
