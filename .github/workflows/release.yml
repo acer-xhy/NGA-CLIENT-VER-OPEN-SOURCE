@@ -21,6 +21,9 @@ env:
   MODULE: nga_phone_base_3.0
   # 默认出草稿：产物先人工装一次再 Publish。确认流程稳定后改成 'false' 即可全自动
   DRAFT: 'true'
+  # 是否在 tag 上运行：tag 推送，或手动触发时 ref 选了 tag（gh workflow run --ref 1.1.2）。
+  # 只有 tag 运行才创建/更新 Release，分支上的手动触发仍旧只出构建产物。
+  IS_TAG_RUN: ${{ startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   build-release:
@@ -53,9 +56,9 @@ jobs:
           GRADLE_VERSION=$(grep -oP "appVersion\s*=\s*'\K[^']+" build.gradle | head -1)
           [ -n "$GRADLE_VERSION" ] || { echo "::error::build.gradle 里找不到 appVersion"; exit 1; }
 
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+          if [ "${IS_TAG_RUN}" != "true" ]; then
             VERSION="$GRADLE_VERSION"
-            echo "::notice::手动试跑，使用 build.gradle 版本 $VERSION，不会创建 Release"
+            echo "::notice::手动试跑（非 tag），使用 build.gradle 版本 $VERSION，不会创建 Release"
           else
             TAG="${GITHUB_REF_NAME}"
             VERSION="${TAG#v}"
@@ -188,13 +191,15 @@ jobs:
             native-debug-symbols-*.zip
           if-no-files-found: error
 
-      - name: 创建 Release
-        if: github.event_name != 'workflow_dispatch'
+      # 同一个 tag 可能需要重跑两次以上（草稿阶段发现缺陷、修完重打 tag，或手动重跑），
+      # 所以这里做成幂等：Release 已存在就更新正文和资产，不再因 already exists 失败。
+      - name: 创建或更新 Release
+        if: env.IS_TAG_RUN == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          ARGS=("$GITHUB_REF_NAME" "$APK" --verify-tag --title "NGA ${VERSION}")
+          TAG="$GITHUB_REF_NAME"
           # 版本说明优先用仓库里手写的文件（中文段会被客户端 update.json 原样展示），
           # 统一放在 publish/ 下；根目录保留一次兜底查找，兼容早期 tag 和临时放置
           NOTES=$(ls publish/版本说明_"${VERSION}"_*.md 2>/dev/null | head -1 || true)
@@ -204,20 +209,38 @@ jobs:
               echo "::notice::版本说明在仓库根目录，建议移到 publish/"
             fi
           fi
-          if [ -n "$NOTES" ]; then
-            echo "使用版本说明文件：$NOTES"
-            ARGS+=(--notes-file "$NOTES")
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName >/dev/null 2>&1; then
+            echo "::notice::Release $TAG 已存在，覆盖标题、正文与资产"
+            EDIT=("$TAG" --repo "$GITHUB_REPOSITORY" --title "NGA ${VERSION}")
+            if [ -n "$NOTES" ]; then
+              echo "使用版本说明文件：$NOTES"
+              EDIT+=(--notes-file "$NOTES")
+            fi
+            gh release edit "${EDIT[@]}"
+            gh release upload "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --clobber
+            for extra in "${MAPPING_ZIP:-}" "${SYMBOLS_ZIP:-}"; do
+              if [ -n "$extra" ]; then
+                gh release upload "$TAG" "$extra" --repo "$GITHUB_REPOSITORY" --clobber
+              fi
+            done
           else
-            echo "::warning::未找到 publish/版本说明_${VERSION}_*.md，回退 --generate-notes"
-            ARGS+=(--generate-notes)
+            ARGS=("$TAG" "$APK" --verify-tag --title "NGA ${VERSION}")
+            if [ -n "$NOTES" ]; then
+              echo "使用版本说明文件：$NOTES"
+              ARGS+=(--notes-file "$NOTES")
+            else
+              echo "::warning::未找到 publish/版本说明_${VERSION}_*.md，回退 --generate-notes"
+              ARGS+=(--generate-notes)
+            fi
+            # 注意：set -e 下不能用 "[ cond ] && cmd"，条件为假会让整个 step 退出，必须用 if
+            if [ "$DRAFT" = "true" ]; then ARGS+=(--draft); fi
+            if [ -n "${MAPPING_ZIP:-}" ]; then ARGS+=("$MAPPING_ZIP"); fi
+            if [ -n "${SYMBOLS_ZIP:-}" ]; then ARGS+=("$SYMBOLS_ZIP"); fi
+            echo "gh release create ${ARGS[*]}"
+            gh release create "${ARGS[@]}"
           fi
-          # 注意：set -e 下不能用 "[ cond ] && cmd"，条件为假会让整个 step 退出，必须用 if
-          if [ "$DRAFT" = "true" ]; then ARGS+=(--draft); fi
-          if [ -n "${MAPPING_ZIP:-}" ]; then ARGS+=("$MAPPING_ZIP"); fi
-          if [ -n "${SYMBOLS_ZIP:-}" ]; then ARGS+=("$SYMBOLS_ZIP"); fi
-          echo "gh release create ${ARGS[*]}"
-          gh release create "${ARGS[@]}"
-          gh release view "$GITHUB_REF_NAME" --json name,isDraft,assets
+          gh release view "$TAG" --json name,isDraft,assets
 
       # —— 应用内更新清单 ——
       # 客户端读 /releases/latest/download/update.json，走普通下载通道，
@@ -226,7 +249,7 @@ jobs:
       # sha256/size 用于下载后校验（下载会走第三方镜像，必须防篡改/截断）；
       # mirrors 由服务端下发，镜像换了不用重新发版。
       - name: 生成应用内更新清单 update.json
-        if: github.event_name != 'workflow_dispatch'
+        if: env.IS_TAG_RUN == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -265,7 +288,7 @@ jobs:
       # 放在 update.json 生成之后：客户端展示的 body 只保留版本说明正文，
       # 校验表只留在 Release 页面，不占客户端弹窗的篇幅。
       - name: 回写安装包校验信息到 Release 正文
-        if: github.event_name != 'workflow_dispatch'
+        if: env.IS_TAG_RUN == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -293,3 +316,37 @@ jobs:
             echo "下载后执行 \`sha256sum ${NAME}\` 与上表比对；同一值也写在 \`update.json\` 的 \`apk.sha256\` 字段，客户端下载后据此做完整性校验。"
           } >> release-body.md
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file release-body.md
+
+      # —— 预览通道 ——
+      # 草稿阶段客户端读的是 /releases/latest，看不到未发布的版本，也就没法在 Publish 之前
+      # 验证「检测 → 下载 → 校验 → 安装」。这里把本次构建的清单和安装包同步到固定 tag 的
+      # prerelease（prerelease 不进 latest，正式用户读不到），用 -PupdateChannel=preview
+      # 构建的包指向它，就能完整走一遍普通用户的升级过程。
+      - name: 同步预览通道（草稿阶段验证更新流程）
+        if: env.IS_TAG_RUN == 'true' && env.DRAFT == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          PREVIEW=preview
+          # 资产名固定成 preview.apk，否则每次构建都会往预览 Release 里堆一个新包
+          jq --arg url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${PREVIEW}/preview.apk" \
+             --arg name "preview.apk" \
+             --arg html "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${PREVIEW}" \
+             '.apk.url = $url | .apk.name = $name | .html_url = $html' \
+             update.json > update-preview.json
+
+          if gh release view "$PREVIEW" --repo "$GITHUB_REPOSITORY" --json tagName >/dev/null 2>&1; then
+            echo "预览通道已存在，覆盖资产"
+          else
+            gh release create "$PREVIEW" --repo "$GITHUB_REPOSITORY" --prerelease \
+              --title "预览通道（流水线自动同步，勿手动发布）" \
+              --notes "每次草稿构建都会覆盖这里的 update.json 和 preview.apk，只用于 Publish 之前验证应用内更新流程。这是 prerelease，不会出现在 /releases/latest。" \
+              --target "$GITHUB_SHA"
+          fi
+
+          for id in $(gh release view "$PREVIEW" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].id'); do
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${id}" >/dev/null
+          done
+          gh release upload "$PREVIEW" "$APK#preview.apk" "update-preview.json#update.json" --repo "$GITHUB_REPOSITORY"
+          gh release view "$PREVIEW" --json tagName,isPrerelease,assets

@@ -64,7 +64,17 @@ public final class UpdateChecker {
     private UpdateChecker() {
     }
 
+    /**
+     * 清单地址。
+     *
+     * <p>正式包走 /releases/latest：这个地址只会指向已发布版，草稿对客户端天然不可见。
+     * 预览通道走固定 tag 的预发布，发版流水线每次草稿构建都会把清单和安装包同步过去，
+     * 用于正式发布之前验证「检测 → 下载 → 校验 → 安装」整条链路。
+     */
     public static String manifestUrl() {
+        if ("preview".equals(BuildConfig.UPDATE_CHANNEL)) {
+            return "https://github.com/" + BuildConfig.UPDATE_REPO + "/releases/download/preview/update.json";
+        }
         return "https://github.com/" + BuildConfig.UPDATE_REPO + "/releases/latest/download/update.json";
     }
 

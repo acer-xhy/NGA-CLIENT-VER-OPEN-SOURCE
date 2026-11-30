@@ -10,6 +10,15 @@ ext {
 // 由 versionName 自动推导，避免两处手改对不上
 def appVersion = '1.1.2'
 
+// 仅用于本地验证「应用内更新」链路：发版前装一个低版本号、走预览通道的包，
+// 让它检测到当前草稿构建并完成下载安装，跑通普通用户的升级过程。
+// 正式发版不要带这个参数，产物版本号以 appVersion 为准。
+def appVersionOverride = project.findProperty('appVersionOverride')
+if (appVersionOverride != null && !appVersionOverride.toString().isEmpty()) {
+    logger.lifecycle("appVersion 被 -PappVersionOverride 覆盖：${appVersion} -> ${appVersionOverride}")
+    appVersion = appVersionOverride.toString()
+}
+
 def versionNameToCode(String versionName) {
     def matcher = versionName =~ /\A(\d+)\.(\d+)\.(\d+)\z/
     if (!matcher.matches()) {

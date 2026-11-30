@@ -83,6 +83,12 @@ android {
         // https://github.com/<UPDATE_REPO>/releases/latest/download/update.json
         buildConfigField "String", "UPDATE_REPO", '"acer-xhy/NGA-CLIENT-VER-OPEN-SOURCE"'
 
+        // 清单通道：stable 读 /releases/latest（只会是正式发布版），
+        // preview 读固定 tag 的预发布，发版流水线每次构建都会同步过去，
+        // 用于草稿阶段验证应用内更新流程（本地加 -PupdateChannel=preview 构建）。
+        def updateChannel = (project.findProperty('updateChannel') ?: 'stable').toString()
+        buildConfigField "String", "UPDATE_CHANNEL", "\"${updateChannel}\""
+
         ndk {
             abiFilters 'arm64-v8a'
         }
