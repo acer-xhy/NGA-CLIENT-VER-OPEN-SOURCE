@@ -152,6 +152,8 @@ interface CacheDao {
      *                    拿本次返回的 lou 列表当准，库里此前入库、这次却没返回的那个 lou 才标 remoteDeleted；
      *                    本次新写进去的楼层不会被标。
      *                    普通浏览、逐页核对传 true；批量缓存的首次完整写入传 false（冻结语义，不做差异判定）。
+     * @return 这一页此前在库里不存在（本次是首次写入）时返回 true。
+     *         判断与写入在同一个事务里完成，调用方据此可以放心跳过「写库后再读回」。
      */
     @Transaction
     fun savePage(
@@ -159,8 +161,9 @@ interface CacheDao {
         page: CachePageEntity,
         posts: List<CachePostEntity>,
         markDeleted: Boolean = true
-    ) {
+    ): Boolean {
         val uid = topic.uid
+        val existedPage = loadPage(uid, page.tid, page.page) != null
         upsertTopic(CacheEntityMerger.mergeTopic(loadTopic(uid, topic.tid), topic))
         upsertPages(listOf(CacheEntityMerger.mergePage(loadPage(uid, page.tid, page.page), page)))
         if (posts.isNotEmpty()) {
@@ -174,6 +177,7 @@ interface CacheDao {
                 markMissingDeletedByLou(uid, page.tid, page.page, posts.map { it.lou })
             }
         }
+        return !existedPage
     }
 
     /**

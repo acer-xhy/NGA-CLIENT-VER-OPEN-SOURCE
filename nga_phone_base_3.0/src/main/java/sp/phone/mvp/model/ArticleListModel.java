@@ -10,6 +10,7 @@ import org.apache.commons.io.FileUtils;
 
 import java.io.File;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import com.alibaba.fastjson2.JSON;
@@ -25,6 +26,7 @@ import io.reactivex.functions.Function;
 import io.reactivex.schedulers.Schedulers;
 
 import com.client.androidnga.core.data.model.ThreadInfo;
+import com.client.androidnga.core.data.model.ThreadPostInfo;
 import com.justwen.androidnga.base.network.retrofit.RetrofitHelper;
 import com.justwen.androidnga.base.network.retrofit.RetrofitService;
 import sp.phone.mvp.contract.ArticleListContract;
@@ -163,7 +165,10 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
                 : mService;
         service.get(url, requestHeader)
                 .subscribeOn(Schedulers.io())
-                .observeOn(Schedulers.newThread())
+                // 解析要跑在后台，但用现成的 io 线程池即可：
+                // newThread() 每次调用都会新建一条裸线程，进帖一次就多一条无复用的线程，
+                // 解析本身只有几十毫秒，不值得为它付线程创建与销毁的代价。
+                .observeOn(Schedulers.io())
                 .compose(getLifecycleProvider().<String>bindUntilEvent(FragmentEvent.DETACH))
                 .map(new Function<String, ThreadInfo>() {
                     @Override
@@ -238,8 +243,19 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
             return data;
         }
         try {
-            if (!ArticleBrowseStore.INSTANCE.persist(param, data)) {
+            ArticleBrowseStore.PersistOutcome outcome =
+                    ArticleBrowseStore.INSTANCE.persistWithOutcome(param, data);
+            if (outcome == ArticleBrowseStore.PersistOutcome.SKIPPED) {
                 throw new IllegalStateException("页面写入本地库失败");
+            }
+            // 这一页此前库里没有（首次进这帖 / 首次翻到这页）：刚写进去的就是库里唯一那份，
+            // 读回来只是把它再还原一遍——3 次查询 + 20 楼重建 + 楼中楼/附件 JSON 反序列化，全都可以省掉。
+            // 渲染字段与读回完全一致（首次写入没有旧行可合并，不产生 previousHtml 等标注字段；
+            // contentHash / verifiedAt 只用于云端比对，界面不读）。
+            // 唯一要守的前提是楼层顺序：界面按 lou 升序排版，服务端顺序不对时仍走读库（库里按 lou 排序）。
+            if (outcome == ArticleBrowseStore.PersistOutcome.INSERTED
+                    && isSortedByLou(data.postInfoList)) {
+                return data;
             }
             ThreadInfo reloaded = ArticleBrowseStore.INSTANCE.load(param.tid, param.page);
             if (reloaded == null) {
@@ -252,6 +268,23 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
             NLog.e(TAG, "persist page failed: " + t.getMessage());
             throw new IllegalStateException("页面写入本地库失败");
         }
+    }
+
+    /**
+     * 楼层是否已经按 lou 升序排列。界面按这个顺序排版，顺序不对时不能拿内存数据顶替读库结果。
+     */
+    private static boolean isSortedByLou(List<ThreadPostInfo> posts) {
+        if (posts == null) {
+            return false;
+        }
+        int last = Integer.MIN_VALUE;
+        for (ThreadPostInfo post : posts) {
+            if (post == null || post.lou < last) {
+                return false;
+            }
+            last = post.lou;
+        }
+        return true;
     }
 
     /**
@@ -339,20 +372,44 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
 
     @Override
     public void loadCachePage(ArticleListParam param, OnHttpCallBack<ThreadInfo> callBack) {
-        Observable.create((ObservableOnSubscribe<ThreadInfo>) emitter -> {
-            ThreadInfo data = ArticleBrowseStore.INSTANCE.load(param.tid, param.page);
-            if (data == null) {
+        loadCachePageTimed(param, new OnHttpCallBack<ArticleBrowseStore.CachedPage>() {
+            @Override
+            public void onError(String text) {
+                callBack.onError(text);
+            }
+
+            @Override
+            public void onError(String msg, Throwable t) {
+                callBack.onError(msg, t);
+            }
+
+            @Override
+            public void onSuccess(ArticleBrowseStore.CachedPage data) {
+                callBack.onSuccess(data.getInfo());
+            }
+        });
+    }
+
+    /**
+     * 读缓存的带时间版本：上层要知道这一页是多久以前写进库的，
+     * 决定还要不要为同一页再打一次网络（见 ArticleListPresenter#startLoad）。
+     */
+    public void loadCachePageTimed(ArticleListParam param, OnHttpCallBack<ArticleBrowseStore.CachedPage> callBack) {
+        Observable.create((ObservableOnSubscribe<ArticleBrowseStore.CachedPage>) emitter -> {
+            ArticleBrowseStore.CachedPage page =
+                    ArticleBrowseStore.INSTANCE.loadWithTime(param.tid, param.page);
+            if (page == null) {
                 emitter.onError(new Exception("page not cached"));
                 emitter.onComplete();
                 return;
             }
-            emitter.onNext(data);
+            emitter.onNext(page);
             emitter.onComplete();
         }).subscribeOn(Schedulers.io()).observeOn(AndroidSchedulers.mainThread())
-                .subscribe(new BaseSubscriber<ThreadInfo>() {
+                .subscribe(new BaseSubscriber<ArticleBrowseStore.CachedPage>() {
                     @Override
-                    public void onNext(ThreadInfo threadData) {
-                        callBack.onSuccess(threadData);
+                    public void onNext(ArticleBrowseStore.CachedPage page) {
+                        callBack.onSuccess(page);
                     }
 
                     @Override

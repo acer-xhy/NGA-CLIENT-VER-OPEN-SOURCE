@@ -24,7 +24,11 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.justwen.androidnga.base.router.Router;
 
 import java.text.MessageFormat;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import gov.anzong.androidnga.R;
 import gov.anzong.androidnga.arouter.ARouterConstants;
@@ -39,6 +43,7 @@ import sp.phone.common.PhoneConfiguration;
 import sp.phone.common.UserManagerImpl;
 
 import com.client.androidnga.core.data.model.ClientModel;
+import com.client.androidnga.core.data.html.AttachmentData;
 import com.client.androidnga.core.data.model.ThreadInfo;
 import com.client.androidnga.core.data.model.ThreadPostInfo;
 
@@ -87,6 +92,25 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
 
     /** 已解析且确认可原生渲染的楼层；避免 getItemViewType 与 onBind 重复解析 */
     private final SparseArray<NgaAstPost> mAstCache = new SparseArray<>();
+
+    /**
+     * 每个 pid 最近一次解析对应的内容指纹。指纹一致说明这一楼内容没变，直接复用
+     * [mAstCache]（或「已判定不支持」的结论），不再重新解析。
+     * 网络刷新会重置整份数据，但绝大多数楼层内容是一致的，没必要整页重解析。
+     */
+    private final SparseArray<Integer> mAstFingerprint = new SparseArray<>();
+
+    /** 后台预解析结果：pid → 可原生渲染的 AST。滚动到该楼时主线程直接取用 */
+    private final ConcurrentHashMap<Integer, NgaAstPost> mPreParsed = new ConcurrentHashMap<>();
+
+    /** 后台预解析对应的内容指纹，防止数据刷新后把旧内容的解析结果错配到新楼层 */
+    private final ConcurrentHashMap<Integer, Integer> mPreParsedFingerprint = new ConcurrentHashMap<>();
+
+    /**
+     * 预解析线程。单线程即可：解析是纯 CPU、按楼层顺序排队，
+     * 多线程只会跟主线程抢核，反而拖慢首屏。
+     */
+    private static final ExecutorService AST_EXECUTOR = Executors.newSingleThreadExecutor();
 
     private View.OnClickListener mOnClientClickListener = new View.OnClickListener() {
         @Override
@@ -431,8 +455,11 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
     public void setData(ThreadInfo data) {
         List<ThreadPostInfo> oldList = mData == null ? null : mData.postInfoList;
         mData = data;
-        mAstCache.clear();
         List<ThreadPostInfo> newList = data == null ? java.util.Collections.emptyList() : data.postInfoList;
+        // 不再 clear mAstCache：按 pid + 内容指纹复用。
+        // 网络刷新会把整页数据换掉，但绝大多数楼层内容是一致的，
+        // 清空等于让首屏布局阶段把 20 楼全部重新做一遍 AST 解析。
+        preParseInBackground(newList);
         if (oldList == null || oldList.isEmpty() || newList.isEmpty()) {
             notifyDataSetChanged();
             return;
@@ -510,15 +537,120 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
         if (row == null) {
             return null;
         }
-        NgaAstPost cached = mAstCache.get(row.pid);
-        if (cached != null) {
-            return cached;
+        int fingerprint = contentFingerprint(row);
+        Integer known = mAstFingerprint.get(row.pid);
+        if (known != null && known == fingerprint) {
+            // 这一楼同样的内容已经解析过（且结论已记住），直接返回缓存
+            return mAstCache.get(row.pid);
         }
+        Integer preParsedFp = mPreParsedFingerprint.get(row.pid);
+        if (preParsedFp != null && preParsedFp == fingerprint) {
+            // 后台线程已经解析过同一份内容，主线程只需取结果
+            NgaAstPost preParsed = mPreParsed.get(row.pid);
+            rememberAst(row.pid, fingerprint, preParsed);
+            return preParsed;
+        }
+        // 走到这里说明后台预解析还没轮到这一楼（或压根没排队），只能在主线程同步解析兜底
         NgaAstPost astPost = NgaAstRenderPolicy.parsePostIfSupported(row);
-        if (astPost != null) {
-            mAstCache.put(row.pid, astPost);
-        }
+        rememberAst(row.pid, fingerprint, astPost);
         return astPost;
+    }
+
+    /** 记录某一楼的解析结论：astPost 为 null 表示「不支持原生渲染」，同样要记住，避免反复解析 */
+    private void rememberAst(int pid, int fingerprint, NgaAstPost astPost) {
+        mAstFingerprint.put(pid, fingerprint);
+        if (astPost == null) {
+            mAstCache.remove(pid);
+        } else {
+            mAstCache.put(pid, astPost);
+        }
+    }
+
+    /**
+     * 把还没解析过的楼层丢到后台线程预先解析，主线程布局到该楼时直接命中结果。
+     * <p>
+     * 单线程串行执行：解析是纯 CPU 工作，多开线程只会和主线程抢核，
+     * 反而拖慢首屏那几个真正要画的楼层。
+     */
+    private void preParseInBackground(List<ThreadPostInfo> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return;
+        }
+        ArrayList<ThreadPostInfo> pending = new ArrayList<>();
+        for (ThreadPostInfo row : rows) {
+            if (row == null) {
+                continue;
+            }
+            int fingerprint = contentFingerprint(row);
+            Integer known = mAstFingerprint.get(row.pid);
+            if (known != null && known == fingerprint) {
+                continue;
+            }
+            Integer preParsedFp = mPreParsedFingerprint.get(row.pid);
+            if (preParsedFp != null && preParsedFp == fingerprint) {
+                continue;
+            }
+            pending.add(row);
+        }
+        if (pending.isEmpty()) {
+            return;
+        }
+        AST_EXECUTOR.execute(() -> {
+            for (ThreadPostInfo row : pending) {
+                int fingerprint = contentFingerprint(row);
+                try {
+                    NgaAstPost astPost = NgaAstRenderPolicy.parsePostIfSupported(row);
+                    mPreParsedFingerprint.put(row.pid, fingerprint);
+                    if (astPost == null) {
+                        // 判定为「不支持原生渲染」也是结论，记下指纹让主线程不用再解析一遍
+                        mPreParsed.remove(row.pid);
+                    } else {
+                        mPreParsed.put(row.pid, astPost);
+                    }
+                } catch (Throwable t) {
+                    // 解析异常不影响主线程：清掉预解析记录，让主线程按原路径重新解析一次
+                    mPreParsedFingerprint.remove(row.pid);
+                    mPreParsed.remove(row.pid);
+                }
+            }
+        });
+    }
+
+    /**
+     * 一楼的「内容指纹」：只覆盖原生渲染真正会读取的字段。
+     * 指纹一致就说明这一楼的渲染结果不会变，可以复用上一次的解析结果。
+     */
+    private static int contentFingerprint(ThreadPostInfo row) {
+        int h = 17;
+        h = 31 * h + hashOf(row.rawContent);
+        h = 31 * h + hashOf(row.formatHtml);
+        h = 31 * h + hashOf(row.signature);
+        h = 31 * h + hashOf(row.subject);
+        h = 31 * h + hashOf(row.vote);
+        h = 31 * h + (row.isComment ? 1 : 0);
+        if (row.attachInfo != null) {
+            for (AttachmentData attachment : row.attachInfo) {
+                h = 31 * h + hashOf(attachment == null ? null : attachment.getAttachUrl());
+                h = 31 * h + hashOf(attachment == null ? null : attachment.getThumb());
+            }
+        }
+        if (row.comments != null) {
+            h = 31 * h + row.comments.size();
+            for (ThreadPostInfo comment : row.comments) {
+                if (comment == null) {
+                    continue;
+                }
+                h = 31 * h + hashOf(comment.author);
+                h = 31 * h + hashOf(comment.avatarUrl);
+                h = 31 * h + hashOf(comment.postDate);
+                h = 31 * h + hashOf(comment.rawContent);
+            }
+        }
+        return h;
+    }
+
+    private static int hashOf(String value) {
+        return value == null ? 0 : value.hashCode();
     }
 
     @Override

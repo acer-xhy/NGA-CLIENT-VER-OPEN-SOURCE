@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -56,27 +57,37 @@ class NgaAstPostView @JvmOverloads constructor(
         val context = LocalContext.current
         val night = ThemeManager.getInstance().isNightMode()
         val accent = Color(ThemeManager.getInstance().getAccentColor(context))
-        val base = if (night) darkColorScheme() else lightColorScheme()
-        val scheme = base.copy(primary = accent, tertiary = accent)
+        // darkColorScheme()/lightColorScheme() 每次调用都会新建一整套颜色对象，
+        // 而每个楼层都是一个独立的 ComposeView，整页 20 楼就是 20 份。
+        // 这里按「夜间模式 + 主题色」缓存，只有主题真的变了才重建。
+        val scheme = remember(night, accent) {
+            val base = if (night) darkColorScheme() else lightColorScheme()
+            base.copy(primary = accent, tertiary = accent)
+        }
         val textColor = colorResource(R.color.web_text_color)
         // WebView 侧正文是 CSS 的 24px 再乘上 setTextZoom(默认 70%)，实际只有 16.8px。
         // 原生如果直接拿 24sp，混排时两种楼层字号会差出四成，一眼就能看出割裂。
         // 所以这里跟 WebView 走同一套：正文设置值 × 文字缩放比例。
         val configuration = PhoneConfiguration.getInstance()
-        val contentSize =
-            (configuration.topicContentSize * configuration.webViewTextZoom / 100f).sp
-        val emoticonSize = PhoneConfiguration.getInstance().emoticonSize
+        val sizeValue = configuration.topicContentSize * configuration.webViewTextZoom / 100f
+        val contentSize = remember(sizeValue) { sizeValue.sp }
+        val emoticonSize = configuration.emoticonSize
         // 行高交给字体度量：WebView 的 body 没有设 line-height，走的是 CSS 的 normal，
         // 也就是浏览器按同一套系统字体算出来的行距。原生显式给倍数反而会偏。
-        val contentStyle = MaterialTheme.typography.bodyMedium.copy(
-            fontSize = contentSize,
-            lineHeight = TextUnit.Unspecified,
-        )
-        val signatureSize = (contentSize.value - 2f).coerceAtLeast(12f)
-        val signatureStyle = MaterialTheme.typography.bodySmall.copy(
-            fontSize = signatureSize.sp,
-            lineHeight = TextUnit.Unspecified,
-        )
+        val typography = MaterialTheme.typography
+        val contentStyle = remember(contentSize, typography) {
+            typography.bodyMedium.copy(
+                fontSize = contentSize,
+                lineHeight = TextUnit.Unspecified,
+            )
+        }
+        val signatureSize = remember(contentSize) { (contentSize.value - 2f).coerceAtLeast(12f) }
+        val signatureStyle = remember(signatureSize, typography) {
+            typography.bodySmall.copy(
+                fontSize = signatureSize.sp,
+                lineHeight = TextUnit.Unspecified,
+            )
+        }
         val post = currentPost
 
         MaterialTheme(colorScheme = scheme) {

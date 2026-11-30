@@ -21,6 +21,15 @@ public class ArticleShareViewModel extends ViewModel {
     /** 楼主 id：从主楼数据里取，供「只看楼主」入口使用 */
     private int mThreadAuthorId;
 
+    /**
+     * 「从列表点进帖子」后还没做过首次加载。
+     *
+     * 这一页不吃「缓存一分钟内不请求网络」的闸门，缓存和网络一起走：
+     * 用户点进来通常就是想看最新的，缓存再新也可能比线上少几条回复。
+     * 只消费一次，后续翻页/预加载都按缓存年龄决定要不要请求。
+     */
+    private boolean mEnterLoadPending = true;
+
     public MutableLiveData<Integer> getReplyCount() {
         return mReplyCount;
     }
@@ -61,6 +70,15 @@ public class ArticleShareViewModel extends ViewModel {
         }
         mRestorePage = 0;
         return mRestoreIndex;
+    }
+
+    /** 进帖后的第一次加载：只有第一个到达的当前页能拿到 true */
+    public boolean consumeEnterLoad() {
+        if (!mEnterLoadPending) {
+            return false;
+        }
+        mEnterLoadPending = false;
+        return true;
     }
 
 }

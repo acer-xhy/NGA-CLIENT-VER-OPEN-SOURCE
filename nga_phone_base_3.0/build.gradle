@@ -89,6 +89,13 @@ android {
         def updateChannel = (project.findProperty('updateChannel') ?: 'stable').toString()
         buildConfigField "String", "UPDATE_CHANNEL", "\"${updateChannel}\""
 
+        // 性能埋点开关：默认关。真机 user build 读不到 logcat，
+        // 定位耗时问题时要带 -PperfTrace=true 构建，把打点写进
+        // /sdcard/Android/data/<包名>/files/perf/pageload.log 再 adb pull。
+        // 正式发版不带这个参数，走默认 false。
+        def perfTrace = (project.findProperty('perfTrace') ?: 'false').toString()
+        buildConfigField "boolean", "PERF_TRACE", "${perfTrace}"
+
         // 桌面名称：preview 通道的测试包加后缀，避免和正式包在同一台机器上混在一起；
         // 正式包仍引用原字符串资源，不改动既有展示。
         manifestPlaceholders = [

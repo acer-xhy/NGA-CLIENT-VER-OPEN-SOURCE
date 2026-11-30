@@ -37,7 +37,7 @@ public class ArticleListActivity extends BaseActivity {
             Bundle bundle = new Bundle();
             bundle.putParcelable(ParamKey.KEY_PARAM, mRequestParam);
             fragment.setArguments(bundle);
-            fm.beginTransaction().replace(android.R.id.content, fragment).commit();
+            fm.beginTransaction().replace(android.R.id.content, fragment).commitNow();
         } else {
             fragment.setHasOptionsMenu(true);
         }

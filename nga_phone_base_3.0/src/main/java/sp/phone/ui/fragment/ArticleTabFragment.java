@@ -41,6 +41,7 @@ import gov.anzong.androidnga.base.util.ToastUtils;
 import gov.anzong.androidnga.base.widget.TabLayoutEx;
 import gov.anzong.androidnga.db.cache.CacheDatabase;
 import gov.anzong.androidnga.db.cache.CacheTopicEntity;
+import gov.anzong.androidnga.db.cache.PerfTrace;
 import sp.phone.common.PhoneConfiguration;
 import sp.phone.common.UserManagerImpl;
 import sp.phone.mvp.viewmodel.ArticleShareViewModel;
@@ -78,6 +79,9 @@ public class ArticleTabFragment extends BaseRxFragment {
     public FloatingActionsMenu mFam;
 
     private int mReplyCount;
+
+    /** 上一次已预热的滑动起点页，同一段滑动里避免每帧重复查找与落盘 */
+    private int mLastPreloadAnchor = -1;
 
     private ScrollAwareFamBehavior mBehavior;
 
@@ -148,6 +152,24 @@ public class ArticleTabFragment extends BaseRxFragment {
         updateFloatingMenu();
         mViewPager.addOnPageChangeListener(new ViewPager.SimpleOnPageChangeListener() {
             @Override
+            public void onPageScrolled(int position, float positionOffset, int positionOffsetPixels) {
+                // 手指一拖就连续回调，这时把即将露出的两侧页提前拉起来（缓存 + 网络）：
+                // 翻页动画约 250~300ms，够这一页把数据备好，滑到就不再停在转圈上。
+                // 不滑不触发，进帖首屏的加载不受影响。
+                if (positionOffset <= 0f || positionOffset >= 1f) {
+                    return;
+                }
+                // 同一段滑动每帧都会回调，按起点去重：一次滑动只预热一轮。
+                // 不去重的话每帧两次查找 + 两次日志落盘，滑动本身就卡了。
+                if (position == mLastPreloadAnchor) {
+                    return;
+                }
+                mLastPreloadAnchor = position;
+                preloadPageAt(position);
+                preloadPageAt(position + 1);
+            }
+
+            @Override
             public void onPageSelected(int position) {
                 mBehavior.animateIn(mFam);
                 super.onPageSelected(position);
@@ -166,11 +188,54 @@ public class ArticleTabFragment extends BaseRxFragment {
         loadReadProgress();
     }
 
-    private boolean isAuthorMode() {
-        return mRequestParam != null && mRequestParam.authorId != 0;
+    /**
+     * 提前加载某一页。只对 ViewPager 已经建出来的页生效（默认左右各一页），
+     * 自己不去 instantiateItem，避免和 ViewPager 的 populate 抢状态。
+     */
+    private void preloadPageAt(int position) {
+        if (mViewPager == null || mPagerAdapter == null) {
+            return;
+        }
+        if (position < 0 || position >= mPagerAdapter.getCount()) {
+            return;
+        }
+        // 按页号在已建的子 fragment 里找，不依赖 ViewPager 的 tag：
+        // 实测这里 getFragments() 拿到的 fragment tag 全是 null，
+        // 用 "android:switcher:<pagerId>:<position>" 查永远查不到。
+        final int page = position + 1;
+        ArticleListFragment target = findPageFragment(page);
+        if (target == null) {
+            StringBuilder sb = new StringBuilder();
+            sb.append("pagerId=").append(mViewPager.getId()).append(" n=")
+                    .append(getChildFragmentManager().getFragments().size());
+            for (Fragment f : getChildFragmentManager().getFragments()) {
+                sb.append(" [").append(f.getClass().getSimpleName());
+                if (f instanceof ArticleListFragment) {
+                    sb.append(':').append(((ArticleListFragment) f).getPage());
+                }
+                sb.append(']');
+            }
+            PerfTrace.INSTANCE.mark("preload.miss", mRequestParam == null ? 0 : mRequestParam.tid,
+                    page, sb.toString());
+            return;
+        }
+        PerfTrace.INSTANCE.mark("preload.hit", mRequestParam == null ? 0 : mRequestParam.tid,
+                page, "");
+        target.preloadPage();
     }
 
-    /** 是否是「只看某人」独立页面（从帖子页另开出来的只读作者视图） */
+    private ArticleListFragment findPageFragment(int page) {
+        for (Fragment f : getChildFragmentManager().getFragments()) {
+            if (f instanceof ArticleListFragment && ((ArticleListFragment) f).getPage() == page) {
+                return (ArticleListFragment) f;
+            }
+        }
+        return null;
+    }
+
+    private boolean isAuthorMode() {
+        return mRequestParam != null && mRequestParam.authorId != 0;
+    }    /** 是否是「只看某人」独立页面（从帖子页另开出来的只读作者视图） */
     private boolean isAuthorOnlyPage() {
         return isAuthorMode() && getActivity() instanceof AuthorOnlyActivity;
     }

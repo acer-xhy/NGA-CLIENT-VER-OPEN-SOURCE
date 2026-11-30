@@ -45,6 +45,7 @@ import sp.phone.util.FunctionUtils;
 import gov.anzong.androidnga.base.util.ThreadUtils;
 import gov.anzong.androidnga.common.util.NLog;
 import gov.anzong.androidnga.db.cache.CacheDatabase;
+import gov.anzong.androidnga.db.cache.PerfTrace;
 import sp.phone.util.StringUtils;
 import sp.phone.view.FloorScrollBar;
 import sp.phone.view.RecyclerViewEx;
@@ -85,6 +86,9 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
 
     /** 拖动滚动条期间不保存，松手后再记一次 */
     private boolean mDragging;
+
+    /** onCreateView 的起始时间戳，用来量「建 View 到 view 可用」这一段 */
+    private long mTraceFrom;
 
     private final Runnable mSaveProgressRunnable = this::saveReadProgress;
 
@@ -315,7 +319,18 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
 
     @Override
     public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
+        mTraceFrom = PerfTrace.INSTANCE.now();
+        PerfTrace.INSTANCE.mark("view.create.begin", traceTid(), tracePage(),
+                "inst=" + System.identityHashCode(this));
         return inflater.inflate(R.layout.fragment_article_list, container, false);
+    }
+
+    private int traceTid() {
+        return mRequestParam == null ? 0 : mRequestParam.tid;
+    }
+
+    private int tracePage() {
+        return mRequestParam == null ? 0 : mRequestParam.page;
     }
 
     @Override
@@ -371,10 +386,41 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
             mScrollBar = FloorScrollBar.attach(listParent, mListView, mScrollSource);
         }
         super.onViewCreated(view, savedInstanceState);
+        if (mTraceFrom != 0) {
+            PerfTrace.INSTANCE.markSince("view.created", mTraceFrom, traceTid(), tracePage(),
+                    "inst=" + System.identityHashCode(this));
+        }
     }
 
     public void loadPage() {
         mPresenter.loadPage(mRequestParam);
+    }
+
+    /**
+     * 横滑预加载入口：ViewPager 里快要露出来的那一页，提前把缓存和网络都拉起来。
+     * 只在该页 view 已经建好时调用（相邻页默认已建），避免拿不到 View 时 setData 空指针。
+     */
+    public void preloadPage() {
+        if (!isAdded() || getView() == null || mPresenter == null) {
+            return;
+        }
+        mPresenter.preload();
+    }
+
+    /** 这一页对应的页码，给 ViewPager 预热时按页号找人用 */
+    public int getPage() {
+        return mRequestParam == null ? 0 : mRequestParam.page;
+    }
+
+    /**
+     * 进帖第一次加载的配额：只有从列表点进来后第一个 resume 的当前页能拿到。
+     * 拿到 true 的那一页缓存和网络一起走，不吃「缓存一分钟内不发请求」的闸门。
+     */
+    public boolean consumeEnterLoad() {
+        if (getActivity() == null) {
+            return false;
+        }
+        return getActivityViewModelProvider().get(ArticleShareViewModel.class).consumeEnterLoad();
     }
 
     /** 当前是不是从「我的缓存」进来的只读浏览 */
@@ -401,6 +447,7 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
 
     @Override
     public void setData(ThreadInfo data) {
+        PerfTrace.INSTANCE.mark("setData.begin", mRequestParam.tid, mRequestParam.page, "");
         ArticleShareViewModel viewModel = getActivityViewModelProvider().get(ArticleShareViewModel.class);
         if (data != null) {
             if (data.pageInfo != null) {
@@ -441,6 +488,8 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
             // WebView 楼层靠 onPageCommitVisible，两条都会经过 Adapter 转到这个回调上。
             // 直接撤遮罩的话，楼层骨架已经在、正文还空着，内容随后突然填上——就是"闪一下"。
             mRevealOnFirstFrame = () -> {
+                PerfTrace.INSTANCE.mark("first.frame", mRequestParam.tid, mRequestParam.page,
+                        "shown=" + (mLoadingView != null && mLoadingView.isShown()));
                 if (mLoadingView != null && mLoadingView.isShown()) {
                     hideLoadingView();
                 }
@@ -451,12 +500,15 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
             mListView.postDelayed(mRevealOnFirstFrame, REVEAL_TIMEOUT_MS);
         }
         mArticleAdapter.setData(data);
+        PerfTrace.INSTANCE.mark("setData.end", mRequestParam.tid, mRequestParam.page, "");
         restoreProgressIfNeeded();
     }
 
     @Override
     public void onResume() {
         mActive = true;
+        PerfTrace.INSTANCE.mark("frag.resume", traceTid(), tracePage(),
+                "inst=" + System.identityHashCode(this));
         super.onResume();
     }
 
@@ -469,6 +521,8 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
 
     @Override
     public void onDestroyView() {
+        PerfTrace.INSTANCE.mark("view.destroy", traceTid(), tracePage(),
+                "inst=" + System.identityHashCode(this));
         mScrollBar = null;
         mThreadInfo = null;
         super.onDestroyView();
@@ -490,15 +544,18 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
         }
         final int target = Math.min(index, mThreadInfo.postInfoList.size() - 1);
         mRestoredUntouched = true;
-        mListView.post(() -> {
-            if (mListView == null) {
-                return;
-            }
-            LinearLayoutManager lm = (LinearLayoutManager) mListView.getLayoutManager();
-            if (lm != null) {
-                lm.scrollToPositionWithOffset(target, 0);
-            }
-        });
+        if (mListView == null) {
+            return;
+        }
+        // 不能 post：post 的 Runnable 排在本次 traversal 之后执行，
+        // 首帧会从 0 楼先填一屏，滚动生效后再填一屏，同一屏白填一遍（实测多 15~20ms）。
+        // 这里紧接着 Adapter.setData() 调用，notify 已经发出且尚未 layout，
+        // 直接设置 pending scroll position 即可作为首帧锚点；顺序不能反过来，
+        // 若在 setData 之前设置，pending 会被随后的 notify 布局消耗掉，恢复失效。
+        RecyclerView.LayoutManager layoutManager = mListView.getLayoutManager();
+        if (layoutManager instanceof LinearLayoutManager) {
+            ((LinearLayoutManager) layoutManager).scrollToPositionWithOffset(target, 0);
+        }
     }
 
     /**

@@ -16,6 +16,8 @@ import gov.anzong.androidnga.activity.fragment.ForumWebFragment;
 import gov.anzong.androidnga.base.util.ContextUtils;
 import gov.anzong.androidnga.base.util.PreferenceUtils;
 import gov.anzong.androidnga.base.util.ToastUtils;
+import gov.anzong.androidnga.db.cache.ArticleBrowseStore;
+import gov.anzong.androidnga.db.cache.PerfTrace;
 import gov.anzong.androidnga.http.OnHttpCallBack;
 import sp.phone.common.UserManager;
 import sp.phone.common.UserManagerImpl;
@@ -46,9 +48,21 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
 
     private boolean mUserCompatMode = false;
 
+    /** 这一页是否已经发起过加载：onResume 与横滑预加载共用，避免同一页重复请求 */
+    private boolean mLoadStarted = false;
+
+    private int traceTid() {
+        return mRequestParam == null ? 0 : mRequestParam.tid;
+    }
+
+    private int tracePage() {
+        return mRequestParam == null ? 0 : mRequestParam.page;
+    }
+
     private class ArticleCallback implements OnHttpCallBack<ThreadInfo> {
         @Override
         public void onError(String text) {
+            PerfTrace.INSTANCE.mark("net.error", traceTid(), tracePage(), "text=" + text);
             if (mBaseView != null) {
                 mBaseView.hideLoadingView();
                 mBaseView.setRefreshing(false);
@@ -58,6 +72,12 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
 
         @Override
         public void onError(String msg, Throwable t) {
+            String code = "";
+            if (t instanceof retrofit2.HttpException) {
+                code = "http=" + ((retrofit2.HttpException) t).code();
+            }
+            PerfTrace.INSTANCE.mark("net.error", traceTid(), tracePage(),
+                    code + " type=" + (t == null ? "null" : t.getClass().getSimpleName()) + " msg=" + msg);
             if (mBaseView != null && t instanceof ArticleListModel.ServerException) {
                 if (PreferenceUtils.getData(ContextUtils.getString(gov.anzong.androidnga.common.R.string.pref_show_with_app_api), false)) {
                     mBaseModel.loadPageWithAppApi(mRequestParam, mHeaderMap,  mAppApiCallback);
@@ -115,36 +135,6 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
 
     private final OnHttpCallBack<ThreadInfo> mDataCallBack = new ArticleCallback();
 
-    /**
-     * 进入页面时先读本地：这一页以前浏览/缓存过就能立刻显示，不用等网络。
-     * 网络结果随后到达，由 Adapter 按差异刷新（新增插入、改动和删除只重绘对应的楼）。
-     */
-    private final OnHttpCallBack<ThreadInfo> mCacheCallback = new OnHttpCallBack<ThreadInfo>() {
-        @Override
-        public void onError(String text) {
-            // 这一页没缓存过，属于正常情况，继续等网络即可
-        }
-
-        @Override
-        public void onError(String msg, Throwable t) {
-            // 读库失败也退回「直接等网络」
-        }
-
-        @Override
-        public void onSuccess(ThreadInfo data) {
-            if (mBaseView == null || mThreadData != null) {
-                // 网络结果已经先到了，这份缓存是旧的，丢掉，避免把新内容盖回去
-                return;
-            }
-            // setData 必须是这段里最后一个碰 mBaseView 的调用：
-            // 它内部会更新回复数，页数变化时 ViewPager 会重建并销毁当前页，
-            // 随后 detachView() 把 mBaseView 置空，再往后调用就会 NPE。
-            // loading 遮罩也交给 setData 去撤：它会等正文首帧画出来再撤，
-            // 免得先露出骨架、正文空白一两百毫秒（看着像闪一下）。
-            mBaseView.setData(data);
-        }
-    };
-
     @Override
     protected ArticleListModel onCreateModel() {
         return new ArticleListModel();
@@ -168,6 +158,8 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
     @Override
     public void loadPage(ArticleListParam param) {
         mBaseView.setRefreshing(true);
+        PerfTrace.INSTANCE.mark("net.request", mRequestParam == null ? 0 : mRequestParam.tid,
+                mRequestParam == null ? 0 : mRequestParam.page, "src=refresh");
         if (mUserCompatMode) {
             mBaseModel.loadPageWithAppApi(param, mHeaderMap, mAppApiCallback);
         } else {
@@ -371,13 +363,102 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
         }
     }
 
+    /**
+     * 横滑预加载：用户开始滑向这一页时，把本地缓存和网络请求一起发出去。
+     *
+     * 与 [onResume] 共用 [startLoad]，谁先到谁发、后到的直接跳过，
+     * 所以滑到之后不会再重复请求一次。
+     */
+    public void preload() {
+        startLoad(false);
+    }
+
+    /**
+     * 一页只加载一次：缓存先上屏，网络按缓存新旧决定要不要发。
+     * 不调用 [loadPage] 是因为它会开下拉刷新动画，离屏页转着刷新圈没人看，
+     * 等滑过去还挂着，观感不对。
+     *
+     * @param fromResume true 表示这次是「当前显示页」自己触发的（进帖、切页回来）。
+     *                   进帖后的第一次只有这种来源能领到配额，见 [ArticleShareViewModel#consumeEnterLoad]。
+     */
+    private void startLoad(boolean fromResume) {
+        if (mRequestParam == null || mRequestParam.loadCache
+                || mThreadData != null || mLoadStarted) {
+            return;
+        }
+        mLoadStarted = true;
+        // 从列表点进帖子后的第一次加载：缓存和网络一起走，这一页不受「有缓存就不请求」限制
+        boolean enterLoad = fromResume && mBaseView != null && mBaseView.consumeEnterLoad();
+        PerfTrace.INSTANCE.mark("load.start", mRequestParam.tid, mRequestParam.page,
+                enterLoad ? "enter=true" : "");
+        if (enterLoad) {
+            mBaseModel.loadCachePageTimed(mRequestParam, cacheCallback(false));
+            requestNetwork("enter");
+            return;
+        }
+        mBaseModel.loadCachePageTimed(mRequestParam, cacheCallback(true));
+    }
+
+    /**
+     * @param requestWhenCached false 时不管缓存新旧，上屏即可（进帖首次，网络已同时在路上）；
+     *                          true 时有缓存就不再请求网络，只有完全没缓存的页才走网络。
+     */
+    private OnHttpCallBack<ArticleBrowseStore.CachedPage> cacheCallback(boolean requestWhenCached) {
+        return new OnHttpCallBack<ArticleBrowseStore.CachedPage>() {
+            @Override
+            public void onError(String text) {
+                // 这一页没缓存过，直接走网络
+                requestNetwork("nocache");
+            }
+
+            @Override
+            public void onError(String msg, Throwable t) {
+                requestNetwork("nocache");
+            }
+
+            @Override
+            public void onSuccess(ArticleBrowseStore.CachedPage data) {
+                if (mBaseView == null) {
+                    return;
+                }
+                long age = System.currentTimeMillis() - data.getCachedAt();
+                PerfTrace.INSTANCE.markMs("cache.age", age, mRequestParam.tid, mRequestParam.page, "");
+                // 网络结果已经先到了，这份缓存是旧的，丢掉，避免把新内容盖回去
+                if (mThreadData == null) {
+                    // setData 必须是这段里最后一个碰 mBaseView 的调用：
+                    // 它内部会更新回复数，页数变化时 ViewPager 会重建并销毁当前页，
+                    // 随后 detachView() 把 mBaseView 置空，再往后调用就会 NPE。
+                    mBaseView.setData(data.getInfo());
+                }
+                if (!requestWhenCached) {
+                    return;
+                }
+                // 本地已经有这一页的内容就不再请求网络。
+                // 之前按「一分钟」判断，结果整帖都缓存过、但都超过一分钟，
+                // 快速翻页时每页都发请求，几秒内连着十几个，直接把服务端打到限流；
+                // 而翻页看到的内容本来就不需要每次刷新，要新内容有下拉刷新和进帖首次。
+                PerfTrace.INSTANCE.mark("net.skip", mRequestParam.tid, mRequestParam.page,
+                        "age=" + age);
+            }
+        };
+    }
+
+    /** 真正发网络请求；下拉刷新走 [loadPage]，这里只服务进帖首次/预加载 */
+    private void requestNetwork(String source) {
+        if (mBaseView == null || mRequestParam == null) {
+            return;
+        }
+        PerfTrace.INSTANCE.mark("net.request", mRequestParam.tid, mRequestParam.page, "src=" + source);
+        if (mUserCompatMode) {
+            mBaseModel.loadPageWithAppApi(mRequestParam, mHeaderMap, mAppApiCallback);
+        } else {
+            mBaseModel.loadPage(mRequestParam, mHeaderMap, mRetryCallback);
+        }
+    }
+
     @Override
     protected void onResume() {
-        if (mRequestParam != null && !mRequestParam.loadCache && mThreadData == null) {
-            // 先展示本地缓存（如果有），再请求网络；网络回来后做差异更新而不是整页重建
-            mBaseModel.loadCachePage(mRequestParam, mCacheCallback);
-            loadPage(mRequestParam);
-        }
+        startLoad(true);
         super.onResume();
     }
 }
