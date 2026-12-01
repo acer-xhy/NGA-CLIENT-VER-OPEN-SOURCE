@@ -19,6 +19,13 @@ concurrency:
 
 env:
   MODULE: nga_phone_base_3.0
+  # 期望的产物牌面。这里刻意写死而不是从 build.gradle 读取：
+  # 门禁要守的就是「配置被悄悄改了」这件事，从配置读出来再和产物比，
+  # 只能证明产物符合配置，证明不了配置本身是我们要的。
+  # 确实要改包名 / minSdk / targetSdk 时，同步改这里和根 build.gradle。
+  EXPECTED_APPLICATION_ID: gov.anzong.androidnga
+  EXPECTED_MIN_SDK: '31'
+  EXPECTED_TARGET_SDK: '36'
   # 默认出草稿：产物先人工装一次再 Publish。确认流程稳定后改成 'false' 即可全自动
   DRAFT: 'true'
   # 是否在 tag 上运行：tag 推送，或手动触发时 ref 选了 tag（gh workflow run --ref 1.1.2）。
@@ -144,8 +151,13 @@ jobs:
           NGA_KEY_PASSWORD: ${{ secrets.NGA_KEY_PASSWORD }}
         run: ./gradlew --no-daemon --max-workers=4 assembleRelease --stacktrace
 
-      # —— 产物门禁：从 APK 里读回 versionName/versionCode 并验签，避免“打错包/错签”发出去 ——
-      - name: 校验产物版本号与签名
+      # —— 产物门禁：所有断言都从 APK 本体读，不信构建脚本的声明 ——
+      # 守四类发版事故：
+      #   1) 打错包：包名不对，装上去是另一个应用；
+      #   2) 版本号写错：客户端判不出更新，或覆盖安装失败；
+      #   3) debug 包混进正式版：debuggable=true，体积、性能、可调试性都不是正式形态；
+      #   4) 错签：签名证书不是这把，老用户装不上更新。
+      - name: 校验产物牌面（包名 / 版本 / SDK / debuggable / 签名）
         run: |
           set -euo pipefail
           APK=$(ls "$MODULE"/build/outputs/apk/release/nga_phone_"${VERSION}"_*.apk 2>/dev/null | head -1 || true)
@@ -158,11 +170,33 @@ jobs:
           echo "apk=$APK size=$(stat -c%s "$APK") bytes"
 
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          BADGING=$("$BT"/aapt2 dump badging "$APK" | head -1)
-          echo "$BADGING"
-          grep -q "versionName='${VERSION}'" <<< "$BADGING" || { echo "::error::产物 versionName 与 tag 不一致"; exit 1; }
-          grep -q "versionCode='${EXPECTED_CODE}'" <<< "$BADGING" || { echo "::error::产物 versionCode 应为 ${EXPECTED_CODE}"; exit 1; }
+          "$BT"/aapt2 dump badging "$APK" > badging.txt
+          head -1 badging.txt
+
+          grep -q "package: name='${EXPECTED_APPLICATION_ID}'" badging.txt \
+            || { echo "::error::产物包名不是 ${EXPECTED_APPLICATION_ID}"; grep '^package:' badging.txt; exit 1; }
+          grep -q "versionName='${VERSION}'" badging.txt \
+            || { echo "::error::产物 versionName 与 tag 不一致（期望 ${VERSION}）"; exit 1; }
+          grep -q "versionCode='${EXPECTED_CODE}'" badging.txt \
+            || { echo "::error::产物 versionCode 应为 ${EXPECTED_CODE}"; exit 1; }
+          # 行名是 minSdkVersion，不是 sdkVersion（aapt2 dump badging 实测输出）。
+          # 一律锚行首 + 带完整字段名：以后若有人图省事把模式写短成 'sdkVersion:',
+          # 会同时命中 targetSdkVersion 那一行，断言就失效了。
+          grep -qE "^minSdkVersion:'${EXPECTED_MIN_SDK}'" badging.txt \
+            || { echo "::error::产物 minSdk 应为 ${EXPECTED_MIN_SDK}"; exit 1; }
+          grep -qE "^targetSdkVersion:'${EXPECTED_TARGET_SDK}'" badging.txt \
+            || { echo "::error::产物 targetSdk 应为 ${EXPECTED_TARGET_SDK}"; exit 1; }
+          if grep -qE "^application-debuggable" badging.txt; then
+            echo "::error::产物是 debuggable 包，禁止作为正式版发布"; exit 1
+          fi
+
           "$BT"/apksigner verify --print-certs "$APK"
+
+          # 独立校验文件：不依赖 update.json，用户手动下载也能自己比对
+          SHA_FILE="$(dirname "$APK")/$(basename "$APK").sha256"
+          (cd "$(dirname "$APK")" && sha256sum "$(basename "$APK")" > "$(basename "$SHA_FILE")")
+          cat "$SHA_FILE"
+          echo "SHA_FILE=$SHA_FILE" >> "$GITHUB_ENV"
 
       - name: 打包 mapping 与 native 符号
         run: |
@@ -187,6 +221,7 @@ jobs:
           name: release-${{ github.ref_name }}
           path: |
             nga_phone_base_3.0/build/outputs/apk/release/*.apk
+            nga_phone_base_3.0/build/outputs/apk/release/*.apk.sha256
             mapping-*.zip
             native-debug-symbols-*.zip
           if-no-files-found: error
@@ -219,6 +254,9 @@ jobs:
             fi
             gh release edit "${EDIT[@]}"
             gh release upload "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --clobber
+            if [ -n "${SHA_FILE:-}" ]; then
+              gh release upload "$TAG" "$SHA_FILE" --repo "$GITHUB_REPOSITORY" --clobber
+            fi
             for extra in "${MAPPING_ZIP:-}" "${SYMBOLS_ZIP:-}"; do
               if [ -n "$extra" ]; then
                 gh release upload "$TAG" "$extra" --repo "$GITHUB_REPOSITORY" --clobber
@@ -235,6 +273,7 @@ jobs:
             fi
             # 注意：set -e 下不能用 "[ cond ] && cmd"，条件为假会让整个 step 退出，必须用 if
             if [ "$DRAFT" = "true" ]; then ARGS+=(--draft); fi
+            if [ -n "${SHA_FILE:-}" ]; then ARGS+=("$SHA_FILE"); fi
             if [ -n "${MAPPING_ZIP:-}" ]; then ARGS+=("$MAPPING_ZIP"); fi
             if [ -n "${SYMBOLS_ZIP:-}" ]; then ARGS+=("$SYMBOLS_ZIP"); fi
             echo "gh release create ${ARGS[*]}"
