@@ -8,6 +8,7 @@ import android.webkit.WebSettings;
 
 import com.client.androidnga.base.network.retrofit.JsonStringConvertFactory;
 
+import java.io.IOException;
 import java.net.URLDecoder;
 import java.util.concurrent.TimeUnit;
 
@@ -16,9 +17,11 @@ import gov.anzong.androidnga.base.util.ContextUtils;
 import gov.anzong.androidnga.base.util.PreferenceUtils;
 import gov.anzong.androidnga.base.util.StringUtils;
 import gov.anzong.androidnga.common.PreferenceKey;
+import gov.anzong.androidnga.common.util.CleartextDiagnostics;
 import gov.anzong.androidnga.common.util.ForumUtils;
 import gov.anzong.androidnga.common.util.NLog;
 import okhttp3.ConnectionPool;
+import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -122,6 +125,18 @@ public class RetrofitHelper {
 
     public OkHttpClient.Builder createOkHttpClientBuilder() {
         OkHttpClient.Builder builder = new OkHttpClient.Builder();
+        // 明文 HTTP 被 network_security_config 挡下时，异常是在连接阶段抛的，业务侧只会看到一次
+        // 普通的请求失败，界面上没有任何提示。放在拦截器链最外层兜住它，留一份本地记录。
+        builder.addInterceptor(chain -> {
+            Request request = chain.request();
+            try {
+                return chain.proceed(request);
+            } catch (IOException | RuntimeException e) {
+                CleartextDiagnostics.record(CleartextDiagnostics.SOURCE_API,
+                        sanitizeUrl(request), e);
+                throw e;
+            }
+        });
         builder.addInterceptor(chain -> {
             Request original = chain.request();
 
@@ -175,6 +190,21 @@ public class RetrofitHelper {
             });
         }
         return builder;
+    }
+
+    /**
+     * 埋点用的地址脱敏：只留 {@code scheme://host/path}，把 query 整段去掉。
+     *
+     * <p>NGA 的查询参数里带着关键词、tid、uid 一类的内容，落盘日志不该出现这些东西；
+     * 定位问题时知道是哪个域名的哪个接口就够了。</p>
+     */
+    private static String sanitizeUrl(Request request) {
+        try {
+            HttpUrl url = request.url();
+            return url.scheme() + "://" + url.host() + url.encodedPath();
+        } catch (Throwable t) {
+            return "<unparsed-url>";
+        }
     }
 
     /**

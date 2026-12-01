@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
@@ -23,6 +24,7 @@ import gov.anzong.androidnga.activity.ArticleListActivity;
 import gov.anzong.androidnga.activity.TopicListActivity;
 import gov.anzong.androidnga.arouter.ARouterConstants;
 import gov.anzong.androidnga.base.util.ContextUtils;
+import gov.anzong.androidnga.common.util.CleartextDiagnostics;
 import gov.anzong.androidnga.gallery.ImageZoomActivity;
 import sp.phone.util.StringUtils;
 
@@ -242,5 +244,27 @@ public class WebViewClientEx extends WebViewClient {
     public void onPageFinished(WebView view, String url) {
         view.getSettings().setBlockNetworkImage(false);
         super.onPageFinished(view, url);
+    }
+
+    @Override
+    public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+        // 明文 http 被 network_security_config 挡下时，WebView 只报 ERR_CLEARTEXT_NOT_PERMITTED，
+        // 页面表现为白屏或图片空白，因此单独留一条本地记录。子资源失败同样会走到这里。
+        String description = error == null ? null : String.valueOf(error.getDescription());
+        if (request != null && CleartextDiagnostics.isCleartextBlocked(description)) {
+            CleartextDiagnostics.recordVerified(CleartextDiagnostics.SOURCE_WEBVIEW,
+                    request.getUrl() == null ? "" : request.getUrl().toString(),
+                    description + " (" + error.getErrorCode() + ")");
+        }
+        super.onReceivedError(view, request, error);
+    }
+
+    @Override
+    public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
+        if (CleartextDiagnostics.isCleartextBlocked(description)) {
+            CleartextDiagnostics.recordVerified(CleartextDiagnostics.SOURCE_WEBVIEW,
+                    failingUrl, description + " (" + errorCode + ")");
+        }
+        super.onReceivedError(view, errorCode, description, failingUrl);
     }
 }

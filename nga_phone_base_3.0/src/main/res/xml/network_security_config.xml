@@ -1,10 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!--<domain-config cleartextTrafficPermitted="true">-->
-        <!--<domain includeSubdomains="true">bbs.ngacn.cc</domain>-->
-        <!--<domain includeSubdomains="true">nga.178.com</domain>-->
-        <!--<domain includeSubdomains="true">bbs.nga.cn</domain>-->
-        <!--<domain includeSubdomains="true">nga.donews.com</domain>-->
-    <!--</domain-config>-->
-    <base-config cleartextTrafficPermitted="true" />
+    <!--
+        明文 HTTP 白名单。
+
+        背景：NGA 的附件图、音视频、论坛图标至今仍以 http:// 拼装（见 NgaImageHost、
+        ForumBasicDecoder、ForumImageDecoder），无法单方面改成 https，所以必须为这些
+        主机保留明文放行。原来的写法是 base-config 全放开，等于对所有域名开放明文，
+        运营商劫持下任何 http 响应都可能被替换，这里收窄成白名单。
+
+        维护约定：新增任何走 http:// 的域名，必须同步加进来，否则请求会被系统直接拦掉，
+        表现为图片空白或接口静默失败，且不会有明显报错。
+    -->
+    <domain-config cleartextTrafficPermitted="true">
+        <!-- 主站 bbs.nga.cn；图床 img / img4 / img8 / img9 .nga.cn -->
+        <domain includeSubdomains="true">nga.cn</domain>
+        <!-- 主站备选 nga.178.com；退役图床 img*.nga.178.com -->
+        <domain includeSubdomains="true">nga.178.com</domain>
+        <!-- 主站备选 ngabbs.com -->
+        <domain includeSubdomains="true">ngabbs.com</domain>
+        <!-- 退役图床 img*.ngacn.cc 与老主站 bbs.ngacn.cc -->
+        <domain includeSubdomains="true">ngacn.cc</domain>
+        <!-- 头像上传用的第三方接口 -->
+        <domain includeSubdomains="true">myauth.us</domain>
+    </domain-config>
+    <base-config cleartextTrafficPermitted="false" />
 </network-security-config>
