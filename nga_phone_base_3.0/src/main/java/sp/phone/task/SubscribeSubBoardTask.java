@@ -3,6 +3,7 @@ package sp.phone.task;
 import com.trello.rxlifecycle3.LifecycleProvider;
 import com.trello.rxlifecycle3.android.FragmentEvent;
 
+import gov.anzong.androidnga.Utils;
 import gov.anzong.androidnga.http.OnHttpCallBack;
 import io.reactivex.android.schedulers.AndroidSchedulers;
 import io.reactivex.annotations.NonNull;
@@ -83,13 +84,9 @@ public class SubscribeSubBoardTask {
         String action = getAction(type, isSubscribe);
         String parentFid = subBoard.getParentFidStr();
         String fid = type == 1 ? subBoard.getTidStr() : String.valueOf(subBoard.getFid());
-        String url;
-        if (!isSubscribe) {
-            url = String.format("http://bbs.ngacn.cc/nuke.php?__lib=user_option&__act=set&raw=3&type=%s&__output=8&fid=%s&%s=%s", type, parentFid, action, fid);
-        } else {
-            url = String.format("http://bbs.ngacn.cc/nuke.php?__lib=user_option&__act=set&raw=3&type=%s&__output=8&fid=%s&%s=%s", type, parentFid, action, fid);
-        }
-        return url;
+        // 原来写死 http://bbs.ngacn.cc，该域名已停服；改用当前域名，跟随设置页的域名切换。
+        return String.format("%snuke.php?__lib=user_option&__act=set&raw=3&type=%s&__output=8&fid=%s&%s=%s",
+                Utils.getNGAHost(), type, parentFid, action, fid);
     }
 
     //NGA 后台好变态啊，某个板块的操作居然是反的 比如 “优惠信息 购物指南”

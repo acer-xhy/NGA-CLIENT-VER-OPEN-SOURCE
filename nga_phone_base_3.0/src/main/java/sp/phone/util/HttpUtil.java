@@ -15,8 +15,8 @@ import gov.anzong.androidnga.common.util.NLog;
 
 public class HttpUtil {
 
-    public static final String NGA_ATTACHMENT_HOST = "img.nga.178.com"; //img.ngacn.cc";
-    private static final String[] servers = {"https://nga.178.com", "https://bbs.ngacn.cc"};
+    /** 故障轮换用的镜像列表，均取自 R.array.nga_domain 里的在用域名。 */
+    private static final String[] servers = {"https://nga.178.com", "https://ngabbs.com"};
     private static final String TAG = HttpUtil.class.getSimpleName();
     private static final String[] host_arr = {};
     public static String PATH = AppEnvironment.getExternalStoragePictureDirectory() + "/nga_cache";

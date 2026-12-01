@@ -15,7 +15,7 @@
 
         <intent
             android:action="android.intent.action.MAIN"
-            android:data="http://bbs.ngacn.cc/thread.php?fid=-7"
+            android:data="https://bbs.nga.cn/thread.php?fid=-7"
             android:targetClass="gov.anzong.androidnga.activity.TopicListActivity"
             android:targetPackage="gov.anzong.androidnga"/>
     </shortcut>
@@ -34,7 +34,7 @@
 
         <intent
             android:action="android.intent.action.MAIN"
-            android:data="http://bbs.ngacn.cc/thread.php?fid=7"
+            android:data="https://bbs.nga.cn/thread.php?fid=7"
             android:targetClass="gov.anzong.androidnga.activity.TopicListActivity"
             android:targetPackage="gov.anzong.androidnga"/>
     </shortcut>

@@ -1,18 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!--
+        可用域名表，下标 0 为默认项。
+        bbs.ngacn.cc 已停止服务（域名仍解析到 8.210.162.180，但 TCP 连接超时），
+        nga.donews.com 已放弃解析（NXDOMAIN），两者均于 2026-12 移除。
+        改动本表长度时必须同步 ForumUtils 里的下标迁移逻辑，否则已保存的设置会错位。
+    -->
     <string-array name="nga_domain">
-        <item>https://bbs.ngacn.cc</item>
         <item>https://bbs.nga.cn</item>
         <item>https://nga.178.com</item>
-        <item>https://nga.donews.com</item>
         <item>https://ngabbs.com</item>
     </string-array>
 
     <string-array name="nga_domain_no_http">
-        <item>bbs.ngacn.cc</item>
         <item>bbs.nga.cn</item>
         <item>nga.178.com</item>
-        <item>nga.donews.com</item>
         <item>ngabbs.com</item>
     </string-array>
 
@@ -20,8 +22,6 @@
         <item>0</item>
         <item>1</item>
         <item>2</item>
-        <item>3</item>
-        <item>4</item>
     </string-array>
 
 </resources>

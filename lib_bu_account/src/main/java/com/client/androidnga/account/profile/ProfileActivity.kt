@@ -18,6 +18,7 @@ import com.justwen.androidnga.base.service.api.IThemeManagerService
 import com.justwen.androidnga.base.router.LoginGuard
 import com.justwen.androidnga.ui.compose.BaseComposeActivity
 import gov.anzong.androidnga.base.util.ToastUtils
+import gov.anzong.androidnga.common.util.ForumUtils
 import kotlinx.coroutines.launch
 import sp.phone.param.ParamKey
 import java.net.URLEncoder
@@ -91,7 +92,7 @@ class ProfileActivity : BaseComposeActivity() {
 
     private fun openByBrowser(uid: String, userName: String) {
         val url =
-            "https://bbs.ngacn.cc/nuke.php?func=ucp&uid=${uid}&username=${
+            "${ForumUtils.getAvailableDomain()}/nuke.php?func=ucp&uid=${uid}&username=${
                 URLEncoder.encode(
                     userName,
                     "gbk"

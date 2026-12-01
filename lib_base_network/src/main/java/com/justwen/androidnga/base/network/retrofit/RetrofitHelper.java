@@ -45,7 +45,11 @@ public class RetrofitHelper {
      */
     private RetrofitService mFreshConnectionService;
 
-    private static final String URL_NGA_BASE_CC = "https://bbs.ngacn.cc/";
+    /**
+     * 不带头部、不跟随域名设置的服务实例的固定 baseUrl。
+     * 原值 https://bbs.ngacn.cc/ 已停服（连接超时），改用现役主域名。
+     */
+    private static final String URL_NGA_BASE = "https://bbs.nga.cn/";
 
     private String mBaseUrl;
 
@@ -393,7 +397,7 @@ public class RetrofitHelper {
 
     public static RetrofitService getAuthCodeService() {
         return new Retrofit.Builder()
-                .baseUrl(URL_NGA_BASE_CC)
+                .baseUrl(URL_NGA_BASE)
                 .addCallAdapterFactory(RxJava2CallAdapterFactory.create())
                 .build()
                 .create(RetrofitService.class);
@@ -401,7 +405,7 @@ public class RetrofitHelper {
 
     public static RetrofitService getDefault() {
         return new Retrofit.Builder()
-                .baseUrl(URL_NGA_BASE_CC)
+                .baseUrl(URL_NGA_BASE)
                 .addConverterFactory(JsonStringConvertFactory.INSTANCE)
                 .addCallAdapterFactory(RxJava2CallAdapterFactory.create())
                 .build()
