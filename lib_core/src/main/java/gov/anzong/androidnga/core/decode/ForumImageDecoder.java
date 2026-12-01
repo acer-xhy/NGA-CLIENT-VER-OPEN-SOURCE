@@ -8,6 +8,7 @@ import java.util.regex.Pattern;
 import gov.anzong.androidnga.base.util.StringUtils;
 import gov.anzong.androidnga.common.util.EmoticonUtils;
 import com.client.androidnga.core.data.html.HtmlData;
+import com.client.androidnga.core.image.NgaImageHost;
 
 /**
  * Created by Justwen on 2018/8/25.
@@ -33,7 +34,7 @@ public class ForumImageDecoder implements IForumDecoder {
     private static final String REPLACE_IMG_WITH_HTTP = "<a href='$1'><img src='$1'></a>";
 
     // 跟网页版 __ATTACH_BASE_VIEW 保持一致；img.nga.178.com 在移动网络下常解析失败
-    private static final String NGA_ATTACHMENT_HOST = "img.nga.cn";
+    private static final String NGA_ATTACHMENT_HOST = NgaImageHost.ATTACH_HOST;
 
     @Override
     public String decode(String content) {

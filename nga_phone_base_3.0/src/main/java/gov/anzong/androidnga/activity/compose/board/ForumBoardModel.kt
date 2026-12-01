@@ -1,6 +1,7 @@
 package gov.anzong.androidnga.activity.compose.board
 
 import com.alibaba.fastjson2.JSON
+import com.client.androidnga.core.image.NgaImageHost
 import gov.anzong.androidnga.account.AccountDataScope
 import gov.anzong.androidnga.base.util.ContextUtils
 import gov.anzong.androidnga.base.util.PreferenceUtils
@@ -12,7 +13,7 @@ import java.util.Collections
 class ForumBoardModel {
 
     companion object{
-        const val ICON_URL_DEFAULT = "http://img4.nga.cn/ngabbs/nga_classic/f/app/"
+        const val ICON_URL_DEFAULT = NgaImageHost.ICON_BASE_URL
     }
 
     private val boardList: MutableList<BoardEntity> = mutableListOf()

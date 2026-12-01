@@ -7,6 +7,7 @@ import com.client.androidnga.core.data.bean.ThreadPageBean
 import com.client.androidnga.core.data.bean.ThreadPostBean
 import com.client.androidnga.core.data.bean.ThreadUserBean
 import com.client.androidnga.core.data.model.ThreadInfo
+import com.client.androidnga.core.image.NgaImageHost
 import gov.anzong.androidnga.core.IHtmlConfigService
 
 /**
@@ -21,7 +22,7 @@ class ThreadInfoHtmlParse {
 
     companion object {
 
-        private const val DEFAULT_ATTACH_BASE_VIEW = "img.nga.cn/attachments"
+        private const val DEFAULT_ATTACH_BASE_VIEW = NgaImageHost.ATTACH_BASE_VIEW
 
         /**
          * 每楼在网页里的起始标记：<tr id='post1strow0' ...>

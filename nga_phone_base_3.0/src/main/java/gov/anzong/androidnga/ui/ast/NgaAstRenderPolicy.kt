@@ -5,6 +5,7 @@ import com.client.androidnga.core.ast.NgaDocument
 import com.client.androidnga.core.ast.NgaNode
 import com.client.androidnga.core.data.html.AttachmentData
 import com.client.androidnga.core.data.model.ThreadPostInfo
+import com.client.androidnga.core.image.NgaImageHost
 import kotlin.math.roundToInt
 
 /**
@@ -124,7 +125,7 @@ object NgaAstRenderPolicy {
      * 早先这里（以及 ForumImageDecoder）用的是 `img.nga.178.com`，那个域名在移动网络下
      * 经常解析不出来，表现为图片白框、点开报 DNS 错误。
      */
-    private val defaultAttachHost = "img.nga.cn"
+    private val defaultAttachHost = NgaImageHost.ATTACH_HOST
 
     private fun buildAttachments(list: List<AttachmentData>): List<NgaAstAttachment> {
         if (list.isEmpty()) return emptyList()

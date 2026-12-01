@@ -14,6 +14,7 @@ import androidx.appcompat.app.AppCompatActivity
 
 import com.client.androidnga.core.data.html.AttachmentData
 import com.client.androidnga.core.data.model.ThreadPostInfo
+import com.client.androidnga.core.image.NgaImageHost
 import gov.anzong.androidnga.core.HtmlConvertFactory
 import gov.anzong.androidnga.service.HtmlConfigService
 import gov.anzong.androidnga.ui.ast.NgaAstPostView
@@ -137,12 +138,12 @@ class NgaAstSampleActivity : AppCompatActivity() {
                 row.attachInfo = listOf(
                     AttachmentData().apply {
                         attachUrl = "2026/11/29/abc123.jpg"
-                        attachmentHost = "img.nga.cn"
+                        attachmentHost = NgaImageHost.ATTACH_HOST
                         thumb = "1"
                     },
                     AttachmentData().apply {
                         attachUrl = "2026/11/29/voice.mp3"
-                        attachmentHost = "img.nga.cn"
+                        attachmentHost = NgaImageHost.ATTACH_HOST
                     }
                 )
                 row.vote = "type~1~1~选项甲~_1~10,5~2~选项乙~_2~7,3"

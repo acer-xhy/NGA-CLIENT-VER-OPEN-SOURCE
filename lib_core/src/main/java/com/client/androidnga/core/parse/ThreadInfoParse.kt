@@ -11,6 +11,7 @@ import com.client.androidnga.core.data.model.ThreadBasicInfo
 import com.client.androidnga.core.data.model.ThreadInfo
 import com.client.androidnga.core.data.model.ThreadPageInfo
 import com.client.androidnga.core.data.model.ThreadPostInfo
+import com.client.androidnga.core.image.NgaImageHost
 import com.client.androidnga.core.quote.QuoteRestorer
 import gov.anzong.androidnga.core.HtmlConvertFactory
 import gov.anzong.androidnga.core.IHtmlConfigService
@@ -25,7 +26,7 @@ class ThreadInfoParse() {
          * 解析出来就是 null，拼出的 URL 会变成 `http://null/attachments/xxx`。
          * 兜底值必须跟网页版 `<head>` 里的 `__ATTACH_BASE_VIEW` 一致：`img.nga.cn`。
          */
-        internal const val DEFAULT_ATTACH_HOST = "img.nga.cn"
+        internal const val DEFAULT_ATTACH_HOST = NgaImageHost.ATTACH_HOST
 
         /**
          * 把 `_ATTACH_BASE_VIEW` / `attachPrefix` 归一成纯域名。
