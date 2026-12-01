@@ -11,6 +11,7 @@ import com.client.androidnga.core.data.model.ThreadBasicInfo
 import com.client.androidnga.core.data.model.ThreadInfo
 import com.client.androidnga.core.data.model.ThreadPageInfo
 import com.client.androidnga.core.data.model.ThreadPostInfo
+import com.client.androidnga.core.quote.QuoteRestorer
 import gov.anzong.androidnga.core.HtmlConvertFactory
 import gov.anzong.androidnga.core.IHtmlConfigService
 
@@ -44,6 +45,50 @@ class ThreadInfoParse() {
         fun parse(rawData: String, config: IHtmlConfigService?): ThreadInfo? {
             return ThreadInfoParse().parseThreadInfo(rawData, config = config)
         }
+
+        /**
+         * 反查补到被引用楼之后，就地重补这一页的引用块。
+         *
+         * 只改内存对象：rawContent 重新展开、formatHtml 跟着重算，不上报、不写库。
+         * 从库里读回来的楼层必须再走这一步——库里存的是当时那一份，跨页引用可能还是没展开的形态，
+         * 而且读库这条路根本不经过解析，不补一遍就既不会显示引用框、也不会产生待反查的 pid。
+         *
+         * 这一趟还没补出来的目标会写进 [ThreadInfo.unresolvedQuotes]（pid → 页码），交给上层去反查。
+         *
+         * @return 有楼层变化时返回 true，界面据此重绘；没变化就别白刷
+         */
+        @JvmStatic
+        fun restoreQuotes(info: ThreadInfo?, config: IHtmlConfigService?): Boolean {
+            if (info == null || config == null) return false
+            var changed = false
+            val unresolved = mutableMapOf<Int, Int>()
+            for (post in info.postInfoList) {
+                var postChanged = false
+                for (comment in post.comments) {
+                    val restored = QuoteRestorer.restore(comment.rawContent, unresolved)
+                    if (restored != comment.rawContent) {
+                        comment.rawContent = restored
+                        postChanged = true
+                    }
+                }
+                val restored = QuoteRestorer.restore(post.rawContent, unresolved)
+                if (restored != post.rawContent) {
+                    post.rawContent = restored
+                    postChanged = true
+                }
+                if (postChanged) {
+                    post.formatHtml = HtmlConvertFactory.convert(post, info.basicInfo, config)
+                    changed = true
+                }
+            }
+            // 已经补到的目标从待办里清掉，免得同一批被反复请求
+            info.unresolvedQuotes.keys.retainAll(unresolved.keys)
+            unresolved.forEach { (pid, page) ->
+                val known = info.unresolvedQuotes[pid]
+                if (known == null || known == 0) info.unresolvedQuotes[pid] = page
+            }
+            return changed
+        }
     }
 
     var threadBean: ThreadBean? = null
@@ -73,12 +118,16 @@ class ThreadInfoParse() {
             returnedRows = threadBean?.__R__ROWS ?: 0
             pageCapacity = threadBean?.__R__ROWS_PAGE ?: 0
             rowsTrusted = true
+            // 这一页补不出来的引用目标（pid → 页码），解析完交给上层去反查（缓存 → 按页请求）
+            val unresolved = mutableMapOf<Int, Int>()
             postInfoList =
                 parsePostInfoList(
                     threadBean!!.__R,
                     basicInfo,
                     threadBean!!.__ROWS,
+                    unresolved
                 )
+            unresolvedQuotes = unresolved
         }
         return threadInfo
     }
@@ -99,15 +148,28 @@ class ThreadInfoParse() {
         postMap: Map<String, ThreadPostBean>,
         basicInfo: ThreadBasicInfo?,
         count: Int = 0,
+        unresolved: MutableMap<Int, Int>? = null,
     ): List<ThreadPostInfo> {
         val postInfoList = mutableListOf<ThreadPostInfo>()
+        // 先整层登记一遍：后面的「回复」引用要靠它按 pid 取回被引用楼正文
+        for (i in 0..<count) {
+            val row: ThreadPostBean = postMap[i.toString()] ?: continue
+            QuoteRestorer.remember(
+                row.pid,
+                row.lou,
+                if (row.content.isNullOrEmpty()) row.subject else row.content
+            )
+        }
         for (i in 0..<count) {
             val row: ThreadPostBean = postMap[i.toString()] ?: continue
             val authorId = row.authorid
             val userBean = getUserBean(authorId.toString())
             val postInfo = parseThreadPostInfo(row, userBean)
+            // 把 [b]Reply to …[/b] 还原成带框的引用块，并补上楼号；
+            // 只改内存里的这份，接口原始 JSON 不动，下次还能重算
+            postInfo.rawContent = QuoteRestorer.restore(postInfo.rawContent, unresolved)
             if (row.comment.isNotEmpty()) {
-                postInfo.comments.addAll(parseCommentInfo(row, basicInfo))
+                postInfo.comments.addAll(parseCommentInfo(row, basicInfo, unresolved))
             }
             postInfo.isBlocked = parseConfig?.isBlocked(authorId.toString()) ?: false
             postInfo.formatHtml = HtmlConvertFactory.convert(
@@ -150,9 +212,10 @@ class ThreadInfoParse() {
     private fun parseCommentInfo(
         postBean: ThreadPostBean,
         basicInfo: ThreadBasicInfo?,
+        unresolved: MutableMap<Int, Int>? = null,
     ): List<ThreadPostInfo> {
         val comments =
-            parsePostInfoList(postBean.comment, basicInfo, postBean.comment.size)
+            parsePostInfoList(postBean.comment, basicInfo, postBean.comment.size, unresolved)
         return comments
     }
 

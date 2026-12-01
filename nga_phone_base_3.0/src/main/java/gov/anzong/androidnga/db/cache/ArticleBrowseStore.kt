@@ -164,4 +164,24 @@ object ArticleBrowseStore {
         val uid = AccountDataScope.currentUid()
         runCatching { CacheDatabase.getInstance().cacheDao().markCached(uid, tid) }
     }
+
+    /**
+     * 按 pid 反查回来的整页落库。
+     *
+     * 反查请求是按 pid 发的，但服务端返回的是「这个 pid 所在的整页」，页码由调用方按 lou 算好传进来；
+     * 落库复用正常浏览那一套 [persistWithOutcome]，所以这一页之后就是普通缓存页，
+     * 翻到它不会再请求网络，逐页核对、删楼比对也都照常参与。
+     *
+     * 不直接复用请求里的 param，是因为「按 pid 定位」的 param 会被判定为片段而跳过落库。
+     */
+    fun persistFetchedPage(tid: Int, page: Int, data: ThreadInfo?): PersistOutcome {
+        if (tid == 0 || page <= 0) {
+            return PersistOutcome.SKIPPED
+        }
+        val param = ArticleListParam().apply {
+            this.tid = tid
+            this.page = page
+        }
+        return persistWithOutcome(param, data)
+    }
 }

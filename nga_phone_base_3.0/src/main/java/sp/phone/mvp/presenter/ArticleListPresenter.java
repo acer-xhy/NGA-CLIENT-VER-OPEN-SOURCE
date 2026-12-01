@@ -6,9 +6,13 @@ import android.util.ArrayMap;
 
 import com.client.androidnga.core.data.model.ThreadInfo;
 import com.client.androidnga.core.data.model.ThreadPostInfo;
+import com.client.androidnga.core.parse.ThreadInfoParse;
 import com.justwen.androidnga.base.activity.ARouterConstants;
 
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 import gov.anzong.androidnga.R;
 import gov.anzong.androidnga.Utils;
@@ -18,7 +22,12 @@ import gov.anzong.androidnga.base.util.PreferenceUtils;
 import gov.anzong.androidnga.base.util.ToastUtils;
 import gov.anzong.androidnga.db.cache.ArticleBrowseStore;
 import gov.anzong.androidnga.db.cache.PerfTrace;
+import gov.anzong.androidnga.db.cache.QuoteBackfill;
 import gov.anzong.androidnga.http.OnHttpCallBack;
+import gov.anzong.androidnga.service.HtmlConfigService;
+import io.reactivex.Maybe;
+import io.reactivex.android.schedulers.AndroidSchedulers;
+import io.reactivex.schedulers.Schedulers;
 import sp.phone.common.UserManager;
 import sp.phone.common.UserManagerImpl;
 import sp.phone.mvp.contract.ArticleListContract;
@@ -50,6 +59,9 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
 
     /** 这一页是否已经发起过加载：onResume 与横滑预加载共用，避免同一页重复请求 */
     private boolean mLoadStarted = false;
+
+    /** 这一页已经发起过反查的引用 pid，避免同一个引用反复请求 */
+    private final Set<Integer> mQuoteBackfillRequested = new HashSet<>();
 
     private int traceTid() {
         return mRequestParam == null ? 0 : mRequestParam.tid;
@@ -97,6 +109,7 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
                 mBaseView.setRefreshing(false);
                 // loading 的撤销在 setData 内部按正文首帧对齐，这里不再叠加延迟
                 mBaseView.setData(data);
+                requestQuoteBackfill(data);
             }
         }
     };
@@ -364,6 +377,65 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
     }
 
     /**
+     * 跨页「回复 / 引用」补不出被引用正文时，先把这一页缺的目标交给反查：
+     * 先翻本地缓存，缓存没有就按引用头里那一页取回整页并顺手落库（见 [QuoteBackfill]）。
+     *
+     * 补到之后重新读库、重算引用块再刷新，那一行 `Reply to …` 就变成带框的引用。
+     * 只看某人 / 按 pid 定位 / 搜索片段本来就不落库，读不回来，这里直接跳过。
+     */
+    private void requestQuoteBackfill(ThreadInfo data) {
+        if (data == null || mRequestParam == null || mBaseView == null) {
+            return;
+        }
+        if (mRequestParam.tid == 0 || mRequestParam.pid != 0
+                || mRequestParam.authorId != 0 || mRequestParam.searchPost != 0) {
+            return;
+        }
+        if (data.unresolvedQuotes.isEmpty()) {
+            return;
+        }
+        // 值是被引用楼所在的页码，反查按页取整页，才能拿到真实楼号
+        Map<Integer, Integer> quotes = new HashMap<>(data.unresolvedQuotes);
+        quotes.keySet().removeAll(mQuoteBackfillRequested);
+        if (quotes.isEmpty()) {
+            return;
+        }
+        mQuoteBackfillRequested.addAll(quotes.keySet());
+        final int tid = mRequestParam.tid;
+        final int page = mRequestParam.page;
+        QuoteBackfill.backfill(tid, quotes, filled -> {
+            if (mBaseView != null && !filled.isEmpty()) {
+                applyQuoteBackfill(tid, page);
+            }
+        });
+    }
+
+    /**
+     * 反查拿到被引用楼之后刷新这一页。
+     *
+     * 重新从库里读一遍再补：库里这一页的楼层对象是旧的那份，就地改字段的话
+     * DiffUtil 比对的两边是同一批对象，界面不会重绘；读回来是新对象，差异才会被发现。
+     */
+    private void applyQuoteBackfill(int tid, int page) {
+        Maybe.fromCallable(() -> {
+                    ThreadInfo reloaded = ArticleBrowseStore.INSTANCE.load(tid, page);
+                    if (reloaded == null) {
+                        return null;
+                    }
+                    return ThreadInfoParse.restoreQuotes(reloaded, new HtmlConfigService()) ? reloaded : null;
+                })
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(reloaded -> {
+                    if (mBaseView == null) {
+                        return;
+                    }
+                    mThreadData = reloaded;
+                    mBaseView.setData(reloaded);
+                });
+    }
+
+    /**
      * 横滑预加载：用户开始滑向这一页时，把本地缓存和网络请求一起发出去。
      *
      * 与 [onResume] 共用 [startLoad]，谁先到谁发、后到的直接跳过，
@@ -425,10 +497,15 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
                 PerfTrace.INSTANCE.markMs("cache.age", age, mRequestParam.tid, mRequestParam.page, "");
                 // 网络结果已经先到了，这份缓存是旧的，丢掉，避免把新内容盖回去
                 if (mThreadData == null) {
+                    ThreadInfo info = data.getInfo();
+                    // 读库这条路不经过解析：先把库里这一页的引用补一遍，
+                    // 补不出来的目标会记到 unresolvedQuotes 上，接着走反查。
+                    ThreadInfoParse.restoreQuotes(info, new HtmlConfigService());
                     // setData 必须是这段里最后一个碰 mBaseView 的调用：
                     // 它内部会更新回复数，页数变化时 ViewPager 会重建并销毁当前页，
                     // 随后 detachView() 把 mBaseView 置空，再往后调用就会 NPE。
-                    mBaseView.setData(data.getInfo());
+                    mBaseView.setData(info);
+                    requestQuoteBackfill(info);
                 }
                 if (!requestWhenCached) {
                     return;

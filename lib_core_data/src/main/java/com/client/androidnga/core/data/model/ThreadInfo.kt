@@ -52,6 +52,19 @@ class ThreadInfo : JavaBean {
      */
     var rawData: String? = null
 
+    /**
+     * 这次解析里没补全的「回复 / 引用」目标：被引用楼 pid → 它所在的页码。
+     *
+     * 附带的一页只含本页楼层，跨页引用取不到被引用楼正文时把 pid 记在这里，
+     * 由上层决定怎么补：先翻本地缓存，缓存没有就按这一页请求回来（顺带落库），
+     * 再拿这一页里该楼的正文与楼号补进引用块。
+     *
+     * 页码取自引用头 `[pid=X,tid,P]` 的第三段，是发帖时写进去的；整帖按 lou 分页、删楼不移动，
+     * 所以之后帖子再涨楼也不会让这个页码失效。拿不到页码时记 0，退化到按 pid 只补正文。
+     */
+    @JvmField
+    var unresolvedQuotes: MutableMap<Int, Int> = mutableMapOf()
+
 }
 
 class ThreadBasicInfo : JavaBean {
