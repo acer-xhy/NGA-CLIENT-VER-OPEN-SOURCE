@@ -10,8 +10,10 @@ package com.client.androidnga.core.image
  * **按路径族分主机**，不能一刀切：
  * - `/attachments/`（附件、正文图）由 [ATTACH_HOST] 提供；这是实测 http / https 双通的源。
  * - `/ngabbs/post/smile/`（表情）由 [ICON_HOST] 提供，`img.nga.cn` 对该路径返回 404。
- * - [IMG9_BASE_URL] 是备用附件源，**只支持明文 HTTP**：它的 https 会稳定返回 NGA 自己的
- *   404 页面，不要为了整齐改成 https。
+ *
+ * 明文 HTTP 是 NGA 的历史包袱：正文音视频和附件图仍按 `http://` 拼装（见
+ * `ForumBasicDecoder` 与 `ForumImageDecoder`），所以 `network_security_config` 里对
+ * 图床主机保留了明文放行。收窄那份白名单前，先确认这里不再产出 http 地址。
  *
  * 需要注意的边界：解析 `_ATTACH_BASE_VIEW` 时如果服务端直接给了退役域名，
  * [com.client.androidnga.core.parse.ThreadInfoParse.parseAttachHost] 只会把域名取出来、
@@ -31,7 +33,4 @@ object NgaImageHost {
 
     /** 论坛图标基址。 */
     const val ICON_BASE_URL = "http://$ICON_HOST/ngabbs/nga_classic/f/app/"
-
-    /** 备用附件源，仅明文 HTTP 可用。 */
-    const val IMG9_BASE_URL = "http://img9.nga.cn"
 }

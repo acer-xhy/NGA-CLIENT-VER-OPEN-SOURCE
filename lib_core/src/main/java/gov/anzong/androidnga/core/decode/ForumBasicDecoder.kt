@@ -1,6 +1,7 @@
 package gov.anzong.androidnga.core.decode
 
 import com.client.androidnga.core.data.html.HtmlData
+import com.client.androidnga.core.image.NgaImageHost
 import gov.anzong.androidnga.base.util.StringUtils
 
 /**
@@ -14,7 +15,13 @@ class ForumBasicDecoder : IForumDecoder {
             return ""
         }
 
+        // 媒体地址（[flash=video] / [flash=audio]）要落到现役图床主机。
+        // attachmentHost 来自服务端 `_ATTACH_BASE_VIEW`，可能是 null、空白或字面量 "null"，
+        // 三种情况都退回 [NgaImageHost.ATTACH_HOST]；否则拼出来会是 `http://null/attachments`。
         val imageHost = htmlData?.attachmentHost
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() && it != "null" }
+            ?: NgaImageHost.ATTACH_HOST
 
         // s = StringUtils.unEscapeHtml(s);
         val quoteStyle: String = STYLE_QUOTE
@@ -381,11 +388,12 @@ class ForumBasicDecoder : IForumDecoder {
             "<video src='http://$imageHost/attachments$1' controls='controls'></video>"
         )
 
-        // [flash=audio][/flash]"
+        // 音频同样走 $imageHost。历史上这里写死过 `img.ngacn.cc`，那个域名现在 302 到已下线的
+        // `img.nga.178.com`，等于音频永远取不到，别再改回去。
         content = StringUtils.replaceAll(
             content,
             "\\[flash=audio].(.*?)\\[/flash]",
-            "<audio src='http://img.ngacn.cc/attachments$1&filename=nga_audio.mp3' controls='controls'></audio>"
+            "<audio src='http://$imageHost/attachments$1&filename=nga_audio.mp3' controls='controls'></audio>"
         )
 
         // [flash][/flash]

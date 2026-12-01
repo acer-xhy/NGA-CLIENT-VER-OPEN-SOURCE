@@ -1,7 +1,5 @@
 package gov.anzong.androidnga.core.decode;
 
-import android.text.TextUtils;
-
 import androidx.annotation.Nullable;
 
 import java.util.Map;
@@ -9,6 +7,7 @@ import java.util.Map;
 import gov.anzong.androidnga.base.util.StringUtils;
 import gov.anzong.androidnga.core.corebuild.HtmlVoteBuilder;
 import com.client.androidnga.core.data.html.HtmlData;
+import com.client.androidnga.core.image.NgaImageHost;
 
 public class ForumVoteDecoder implements IForumDecoder {
 
@@ -60,7 +59,9 @@ public class ForumVoteDecoder implements IForumDecoder {
 
                 content = StringUtils.replaceAll(content, "\\[style color #444 margin 0 1 1 1 float left clear both]", "<div style=\"display:inline-block;color:#444;margin:0em 1em 1em 1em;float:left;clear:both;\">");
 
-                content = StringUtils.replaceAll(content, "\\[comment game_title_image]\\[style border-radius 0.3 width 50 src .", "<img src=\"https://img.nga.178.com/attachments");
+                // 游戏评分贴的封面：这里曾写死 `img.nga.178.com`，该域名已停止解析，
+                // 换成现役主机常量后封面才取得到。
+                content = StringUtils.replaceAll(content, "\\[comment game_title_image]\\[style border-radius 0.3 width 50 src .", "<img src=\"https://" + NgaImageHost.ATTACH_HOST + "/attachments");
 
                 content = StringUtils.replaceAll(content, "]\\[/style]\\[/comment game_title_image]", "\" style=\"display:inline-block;border-radius:0.3em;width:50em;\">");
 
@@ -103,7 +104,7 @@ public class ForumVoteDecoder implements IForumDecoder {
                 content = StringUtils.replaceAll(content, "\\[/style]", "</div>");
             }
 
-            if (!TextUtils.isEmpty(htmlData.getVote())) {
+            if (!StringUtils.isEmpty(htmlData.getVote())) {
                 Map<String, String> voteMap = HtmlVoteBuilder.genVoteMap(htmlData);
                 for (Map.Entry<String, String> entry : voteMap.entrySet()) {
                     String key = entry.getKey();
