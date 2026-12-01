@@ -16,6 +16,8 @@ import java.util.Set;
 
 import gov.anzong.androidnga.R;
 import gov.anzong.androidnga.Utils;
+import gov.anzong.androidnga.account.AccountDataScope;
+import gov.anzong.androidnga.account.RequestSession;
 import gov.anzong.androidnga.activity.fragment.ForumWebFragment;
 import gov.anzong.androidnga.base.util.ContextUtils;
 import gov.anzong.androidnga.base.util.PreferenceUtils;
@@ -60,6 +62,21 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
     /** 这一页是否已经发起过加载：onResume 与横滑预加载共用，避免同一页重复请求 */
     private boolean mLoadStarted = false;
 
+    /**
+     * 本次加载所属的账号。发起时锁定，结果回来时比对：
+     * 账号变了就丢弃，既不显示也不写库，避免旧账号的结果落到新账号的缓存里。
+     */
+    private final RequestSession mRequestSession = new RequestSession();
+
+    /** 结果还是不是发起时那个账号；不是就整条丢掉 */
+    private boolean isStaleResult() {
+        return !mRequestSession.isCurrent(AccountDataScope.INSTANCE.currentUid());
+    }
+
+    private void beginRequestSession() {
+        mRequestSession.begin(AccountDataScope.INSTANCE.currentUid());
+    }
+
     /** 这一页已经发起过反查的引用 pid，避免同一个引用反复请求 */
     private final Set<Integer> mQuoteBackfillRequested = new HashSet<>();
 
@@ -78,6 +95,10 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
             if (mBaseView != null) {
                 mBaseView.hideLoadingView();
                 mBaseView.setRefreshing(false);
+                if (isStaleResult()) {
+                    // 账号已切换：结果属于上一个账号，转圈收掉，但不再提示也不再渲染
+                    return;
+                }
                 mBaseView.showToast(text);
             }
         }
@@ -90,6 +111,13 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
             }
             PerfTrace.INSTANCE.mark("net.error", traceTid(), tracePage(),
                     code + " type=" + (t == null ? "null" : t.getClass().getSimpleName()) + " msg=" + msg);
+            if (isStaleResult()) {
+                if (mBaseView != null) {
+                    mBaseView.hideLoadingView();
+                    mBaseView.setRefreshing(false);
+                }
+                return;
+            }
             if (mBaseView != null && t instanceof ArticleListModel.ServerException) {
                 if (PreferenceUtils.getData(ContextUtils.getString(gov.anzong.androidnga.common.R.string.pref_show_with_app_api), false)) {
                     mBaseModel.loadPageWithAppApi(mRequestParam, mHeaderMap,  mAppApiCallback);
@@ -104,6 +132,14 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
 
         @Override
         public void onSuccess(ThreadInfo data) {
+            if (isStaleResult()) {
+                // 账号已切换：不记 mThreadData、不上屏、不触发引用反查
+                if (mBaseView != null) {
+                    mBaseView.hideLoadingView();
+                    mBaseView.setRefreshing(false);
+                }
+                return;
+            }
             if (mBaseView != null) {
                 mThreadData = data;
                 mBaseView.setRefreshing(false);
@@ -127,7 +163,7 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
     private final OnHttpCallBack<ThreadInfo> mAppApiCallback = new ArticleCallback() {
         @Override
         public void onError(String msg, Throwable t) {
-            if (mBaseView == null) {
+            if (mBaseView == null || isStaleResult()) {
                 return;
             }
             onError(msg);
@@ -138,6 +174,10 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
 
         @Override
         public void onSuccess(ThreadInfo data) {
+            if (isStaleResult()) {
+                super.onSuccess(data);
+                return;
+            }
             mUserCompatMode = true;
             ToastUtils.success("使用兼容模式打开");
             super.onSuccess(data);
@@ -171,6 +211,7 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
     @Override
     public void loadPage(ArticleListParam param) {
         mBaseView.setRefreshing(true);
+        beginRequestSession();
         PerfTrace.INSTANCE.mark("net.request", mRequestParam == null ? 0 : mRequestParam.tid,
                 mRequestParam == null ? 0 : mRequestParam.page, "src=refresh");
         if (mUserCompatMode) {
@@ -459,6 +500,8 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
             return;
         }
         mLoadStarted = true;
+        // 锁定本次加载所属的账号：进帖时缓存与网络并行，两者共用这一次会话
+        beginRequestSession();
         // 从列表点进帖子后的第一次加载：缓存和网络一起走，这一页不受「有缓存就不请求」限制
         boolean enterLoad = fromResume && mBaseView != null && mBaseView.consumeEnterLoad();
         PerfTrace.INSTANCE.mark("load.start", mRequestParam.tid, mRequestParam.page,
@@ -479,18 +522,25 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
         return new OnHttpCallBack<ArticleBrowseStore.CachedPage>() {
             @Override
             public void onError(String text) {
+                // 账号已切换就别再发网络请求了，发出去的结果也没人要
+                if (isStaleResult()) {
+                    return;
+                }
                 // 这一页没缓存过，直接走网络
                 requestNetwork("nocache");
             }
 
             @Override
             public void onError(String msg, Throwable t) {
+                if (isStaleResult()) {
+                    return;
+                }
                 requestNetwork("nocache");
             }
 
             @Override
             public void onSuccess(ArticleBrowseStore.CachedPage data) {
-                if (mBaseView == null) {
+                if (mBaseView == null || isStaleResult()) {
                     return;
                 }
                 long age = System.currentTimeMillis() - data.getCachedAt();

@@ -34,6 +34,7 @@ import sp.phone.mvp.model.convert.ErrorConvertFactory;
 import sp.phone.param.ArticleListParam;
 import sp.phone.rxjava.BaseSubscriber;
 import gov.anzong.androidnga.common.util.NLog;
+import gov.anzong.androidnga.account.AccountDataScope;
 
 /**
  * 加载帖子内容
@@ -43,6 +44,20 @@ import gov.anzong.androidnga.common.util.NLog;
 public class ArticleListModel extends BaseModel implements ArticleListContract.Model {
 
     private static final String TAG = ArticleListModel.class.getSimpleName();
+
+    /**
+     * 这次请求发起时所属的账号。
+     *
+     * 写库用的是"当前账号"，不是"发起时的账号"。异步请求在路上时用户切了号，
+     * 回来这份数据就会被写进新账号的缓存库，而且是持久污染——刷新页面也不会自己好。
+     * 所以落库前必须再比一次。
+     */
+    private String mRequestUid = "";
+
+    /** 这份数据还是不是发起时那个账号 */
+    private boolean isSameAccountAsRequest() {
+        return mRequestUid.equals(AccountDataScope.INSTANCE.currentUid());
+    }
 
     /**
      * 首次请求：__output=8 的 JSON 直出（原生数据，最快）。
@@ -99,6 +114,7 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
     }
 
     public void loadPageWithAppApi(ArticleListParam param, Map<String, String> header, OnHttpCallBack<ThreadInfo> callBack) {
+        mRequestUid = AccountDataScope.INSTANCE.currentUid();
         String appApiUrl = getAvailableDomain() + "/app_api.php?__lib=post&__act=list";
         Map<String, String> appApiFields = new HashMap<>();
         appApiFields.put("page", String.valueOf(param.page));
@@ -141,6 +157,7 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
 
     @Override
     public void loadPage(ArticleListParam param, Map<String, String> header, OnHttpCallBack<ThreadInfo> callBack) {
+        mRequestUid = AccountDataScope.INSTANCE.currentUid();
         // 只看某人 / 只看楼主的独立页面完全走网络，不读缓存库
         loadPageInternal(param, header, callBack, ATTEMPT_JSON);
     }
@@ -235,6 +252,12 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
     private ThreadInfo persistAndReload(ArticleListParam param, ThreadInfo data) {
         if (data == null) {
             return null;
+        }
+        // 账号在请求路上被切走：这份数据属于上一个账号，写进当前账号的库就是持久污染。
+        // 不写库，原样返给上层；上层（Presenter）同样会按账号比对，不显示它。
+        if (!isSameAccountAsRequest()) {
+            NLog.e(TAG, "skip persist: account changed during request");
+            return data;
         }
         if (param.tid == 0 || param.page <= 0 || data.pageInfo == null) {
             return data;
