@@ -37,6 +37,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.Placeholder
@@ -65,6 +67,7 @@ import com.client.androidnga.core.ast.NgaNode
 import com.justwen.androidnga.ui.compose.widget.GlideAsyncImage
 import gov.anzong.androidnga.Utils
 import gov.anzong.androidnga.core.decode.ForumEmoticonDecoder
+import sp.phone.util.NgaLinkRouter
 import kotlin.math.roundToInt
 
 /**
@@ -85,13 +88,29 @@ fun NgaAstContent(
     emoticonSize: Int = 20,
 ) {
     val config = remember(baseFontPx, emoticonSize) { AstConfig(baseFontPx, emoticonSize) }
+    val context = LocalContext.current
+    // 链接点击统一接管。LinkAnnotation.Url 不带 listener 时默认把 url 交给系统打开，
+    // 结果连 NGA 自己的帖子链接也会跳外部浏览器；这里换成应用内路由，
+    // 只有外部链接才回落系统，分流口径与 WebView 侧 WebViewClientEx 保持一致。
+    val linkHandler = remember(context) {
+        object : UriHandler {
+            override fun openUri(uri: String) {
+                if (!NgaLinkRouter.open(context, uri)) {
+                    NgaLinkRouter.openExternally(context, uri)
+                }
+            }
+        }
+    }
     SelectionContainer {
         Column(
             modifier = modifier
                 .fillMaxWidth()
                 .padding(horizontal = contentPadding, vertical = 4.dp)
         ) {
-            CompositionLocalProvider(LocalAstConfig provides config) {
+            CompositionLocalProvider(
+                LocalAstConfig provides config,
+                LocalUriHandler provides linkHandler,
+            ) {
                 RenderNodes(document.nodes, textStyle)
             }
         }
