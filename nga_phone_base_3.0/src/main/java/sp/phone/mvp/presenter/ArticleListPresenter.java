@@ -88,6 +88,26 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
         return mRequestParam == null ? 0 : mRequestParam.page;
     }
 
+    /**
+     * 排查用：把一页里和附件相关的关键形态压成一行，方便在 perf 日志里逐步对比。
+     *
+     * 看的是三件事：`host` 是拼附件地址用的主机，`f0` 是 0 楼渲染 HTML 的长度
+     * （非空就会被当成 WebView 渲染的输入），`a0` 是 0 楼解析出来的附件条数。
+     * 只要某一步把 f0 从「无附件」的旧值带下去，就能在这条日志上看出是哪一步。
+     */
+    private static String describe(ThreadInfo info) {
+        if (info == null || info.postInfoList == null || info.postInfoList.isEmpty()) {
+            return "posts=0";
+        }
+        ThreadPostInfo first = info.postInfoList.get(0);
+        int attach = first == null || first.attachInfo == null ? -1 : first.attachInfo.size();
+        int formatLen = first == null || first.formatHtml == null ? -1 : first.formatHtml.length();
+        int rawLen = first == null || first.rawContent == null ? -1 : first.rawContent.length();
+        String host = info.basicInfo == null ? "null" : String.valueOf(info.basicInfo.attachHost);
+        return "posts=" + info.postInfoList.size() + " host=" + host
+                + " f0=" + formatLen + " a0=" + attach + " r0=" + rawLen;
+    }
+
     private class ArticleCallback implements OnHttpCallBack<ThreadInfo> {
         @Override
         public void onError(String text) {
@@ -132,7 +152,14 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
 
         @Override
         public void onSuccess(ThreadInfo data) {
-            if (isStaleResult()) {
+            // 排查用：结果到底有没有回来、回来时是不是已经被判成上一个账号的数据。
+            // 之前这条路径唯一的出口是「静默 return」，日志里只剩下 net.request，看不出结果去向。
+            boolean stale = isStaleResult();
+            if (PerfTrace.INSTANCE.enabled()) {
+                PerfTrace.INSTANCE.mark("net.ok", traceTid(), tracePage(),
+                        "stale=" + stale + " view=" + (mBaseView != null) + " " + describe(data));
+            }
+            if (stale) {
                 // 账号已切换：不记 mThreadData、不上屏、不触发引用反查
                 if (mBaseView != null) {
                     mBaseView.hideLoadingView();
@@ -544,10 +571,15 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
                     return;
                 }
                 long age = System.currentTimeMillis() - data.getCachedAt();
-                PerfTrace.INSTANCE.markMs("cache.age", age, mRequestParam.tid, mRequestParam.page, "");
+                ThreadInfo cached = data.getInfo();
+                if (PerfTrace.INSTANCE.enabled()) {
+                    PerfTrace.INSTANCE.mark("cache.ok", mRequestParam.tid, mRequestParam.page,
+                            "age=" + age + " " + describe(cached));
+                    PerfTrace.INSTANCE.markMs("cache.age", age, mRequestParam.tid, mRequestParam.page, "");
+                }
                 // 网络结果已经先到了，这份缓存是旧的，丢掉，避免把新内容盖回去
                 if (mThreadData == null) {
-                    ThreadInfo info = data.getInfo();
+                    ThreadInfo info = cached;
                     // 读库这条路不经过解析：先把库里这一页的引用补一遍，
                     // 补不出来的目标会记到 unresolvedQuotes 上，接着走反查。
                     ThreadInfoParse.restoreQuotes(info, new HtmlConfigService());

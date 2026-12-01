@@ -16,6 +16,7 @@ import java.util.Map;
 import com.alibaba.fastjson2.JSON;
 import gov.anzong.androidnga.base.util.ContextUtils;
 import gov.anzong.androidnga.db.cache.ArticleBrowseStore;
+import gov.anzong.androidnga.db.cache.PerfTrace;
 import gov.anzong.androidnga.http.OnHttpCallBack;
 import gov.anzong.androidnga.service.HtmlConfigService;
 import io.reactivex.Observable;
@@ -175,6 +176,8 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
     private void loadPageInternal(final ArticleListParam param, final Map<String, String> header,
                                   final OnHttpCallBack<ThreadInfo> callBack, final int attempt) {
         final boolean viaHtml = attempt == ATTEMPT_HTML;
+        PerfTrace.INSTANCE.mark("net.attempt", param.tid, param.page,
+                "mode=" + (viaHtml ? "html" : "json") + " pid=" + param.pid);
         final String url = viaHtml ? getHtmlUrl(param) : getUrl(param);
         final Map<String, String> requestHeader = buildRequestHeader(header, attempt);
         RetrofitService service = viaHtml
@@ -210,6 +213,10 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
                             throw new ServerException("NGA后台抽风了，请尝试右上角菜单中的使用内置浏览器打开");
                         }
                         writeDiag(diagName(viaHtml ? "html_ok" : "ok", param.tid, attempt), url, s, null);
+                        if (PerfTrace.INSTANCE.enabled()) {
+                            PerfTrace.INSTANCE.mark("parse.ok", param.tid, param.page,
+                                    "mode=" + (viaHtml ? "html" : "json") + " " + describe(data));
+                        }
                         return persistAndReload(param, data);
                     }
                 })
@@ -253,21 +260,32 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
         if (data == null) {
             return null;
         }
+        if (PerfTrace.INSTANCE.enabled()) {
+            PerfTrace.INSTANCE.mark("persist.enter", param.tid, param.page,
+                    "pid=" + param.pid + " " + describe(data));
+        }
         // 账号在请求路上被切走：这份数据属于上一个账号，写进当前账号的库就是持久污染。
         // 不写库，原样返给上层；上层（Presenter）同样会按账号比对，不显示它。
         if (!isSameAccountAsRequest()) {
             NLog.e(TAG, "skip persist: account changed during request");
+            PerfTrace.INSTANCE.mark("persist.skip", param.tid, param.page, "reason=account");
             return data;
         }
         if (param.tid == 0 || param.page <= 0 || data.pageInfo == null) {
+            PerfTrace.INSTANCE.mark("persist.skip", param.tid, param.page,
+                    "reason=param tid=" + param.tid + " page=" + param.page);
             return data;
         }
         if (param.authorId != 0 || param.pid != 0 || param.searchPost != 0) {
+            PerfTrace.INSTANCE.mark("persist.skip", param.tid, param.page,
+                    "reason=scope authorid=" + param.authorId + " pid=" + param.pid
+                            + " search=" + param.searchPost);
             return data;
         }
         try {
             ArticleBrowseStore.PersistOutcome outcome =
                     ArticleBrowseStore.INSTANCE.persistWithOutcome(param, data);
+            PerfTrace.INSTANCE.mark("persist.done", param.tid, param.page, "outcome=" + outcome);
             if (outcome == ArticleBrowseStore.PersistOutcome.SKIPPED) {
                 throw new IllegalStateException("页面写入本地库失败");
             }
@@ -278,11 +296,16 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
             // 唯一要守的前提是楼层顺序：界面按 lou 升序排版，服务端顺序不对时仍走读库（库里按 lou 排序）。
             if (outcome == ArticleBrowseStore.PersistOutcome.INSERTED
                     && isSortedByLou(data.postInfoList)) {
+                PerfTrace.INSTANCE.mark("persist.reload", param.tid, param.page, "skipped=inserted");
                 return data;
             }
             ThreadInfo reloaded = ArticleBrowseStore.INSTANCE.load(param.tid, param.page);
             if (reloaded == null) {
+                PerfTrace.INSTANCE.mark("persist.reload", param.tid, param.page, "null");
                 throw new IllegalStateException("页面已入库，但读取失败");
+            }
+            if (PerfTrace.INSTANCE.enabled()) {
+                PerfTrace.INSTANCE.mark("persist.reload", param.tid, param.page, describe(reloaded));
             }
             return reloaded;
         } catch (IllegalStateException e) {
@@ -291,6 +314,20 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
             NLog.e(TAG, "persist page failed: " + t.getMessage());
             throw new IllegalStateException("页面写入本地库失败");
         }
+    }
+
+    /** 排查用：把一页里和附件相关的关键形态压成一行（host / 0 楼 HTML 长度 / 附件数 / 原文长度） */
+    private static String describe(ThreadInfo info) {
+        if (info == null || info.postInfoList == null || info.postInfoList.isEmpty()) {
+            return "posts=0";
+        }
+        ThreadPostInfo first = info.postInfoList.get(0);
+        int attach = first == null || first.attachInfo == null ? -1 : first.attachInfo.size();
+        int formatLen = first == null || first.formatHtml == null ? -1 : first.formatHtml.length();
+        int rawLen = first == null || first.rawContent == null ? -1 : first.rawContent.length();
+        String host = info.basicInfo == null ? "null" : String.valueOf(info.basicInfo.attachHost);
+        return "posts=" + info.postInfoList.size() + " host=" + host
+                + " f0=" + formatLen + " a0=" + attach + " r0=" + rawLen;
     }
 
     /**

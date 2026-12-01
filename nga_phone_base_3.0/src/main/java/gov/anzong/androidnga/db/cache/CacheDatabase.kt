@@ -295,6 +295,12 @@ abstract class CacheDatabase : RoomDatabase() {
                     "UPDATE `cache_post` SET `reputation` = NULL " +
                             "WHERE `author` LIKE 'UID:%' AND (`memberGroup` IS NULL OR `memberGroup` = '')"
                 )
+
+                // 备注：1.1.3 存下的 formatHtml 确实缺附件区块、attachInfoJson 也带 http://null/ 坏地址，
+                // 但不需要在这里清表——进帖首次加载（ArticleListPresenter#startLoad 的 enterLoad 分支）
+                // 会缓存与网络并行，网络结果经 CacheEntityMerger#mergePost 以「新值非空即采用」的规则
+                // 覆盖掉旧的 formatHtml / attachInfoJson，老帖自然修正。刷新（loadPage）同样走网络。
+                // 曾试过直接 DELETE 两张表，代价是老用户离线内容全部失效，已撤回。
             }
         }
 

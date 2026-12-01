@@ -64,8 +64,10 @@ import com.bumptech.glide.request.transition.Transition
 import com.client.androidnga.core.ast.MediaKind
 import com.client.androidnga.core.ast.NgaDocument
 import com.client.androidnga.core.ast.NgaNode
+import com.client.androidnga.core.image.NgaImageHost
 import com.justwen.androidnga.ui.compose.widget.GlideAsyncImage
 import gov.anzong.androidnga.Utils
+import gov.anzong.androidnga.db.cache.PerfTrace
 import gov.anzong.androidnga.core.decode.ForumEmoticonDecoder
 import sp.phone.util.NgaLinkRouter
 import kotlin.math.roundToInt
@@ -453,6 +455,12 @@ internal fun AstRemoteImage(url: String) {
                 if (w > 0 && h > 0) intrinsic = w to h
             }
 
+            // 图片取不回来时这里什么都不做，整块直接不渲染，屏幕上只剩附件外框。
+            // 「附件/正文图空白」这类问题只能靠这条日志区分「URL 错了」和「加载失败」。
+            override fun onLoadFailed(errorDrawable: Drawable?) {
+                PerfTrace.mark("img.fail", 0, 0, url.take(120))
+            }
+
             override fun onLoadCleared(placeholder: Drawable?) = Unit
         }
         Glide.with(context).asDrawable().load(url).into(target)
@@ -737,8 +745,24 @@ private fun parseFontSize(raw: String?, baseFontPx: Float): TextUnit? {
     return (baseFontPx * percent / 100f).sp
 }
 
-private fun resolveImageUrl(raw: String): String {
+/**
+ * 正文图片地址补全。
+ *
+ * NGA 服务端给的正文图有两种写法：绝对地址，和相对附件路径
+ * （`./mon_202611/28/xxx.jpg`、`mon_...`、`attachments/mon_...`）。
+ * 相对路径必须落到附件图床 [NgaImageHost.ATTACH_HOST] 的 `/attachments/` 下，
+ * 拼到主站域名上是 404（`https://bbs.nga.cn/mon_...` 取不到任何东西），
+ * 表现为整楼正文图片空白。WebView 通道一直按 `http://<图床>/attachments` 拼，这里对齐。
+ *
+ * 用 `http://` 是有意的：NGA 图床只有 http 稳定，明文白名单里已放行这些主机。
+ */
+internal fun resolveImageUrl(raw: String): String {
     val url = raw.trim()
+    val attachPath = url.removePrefix("./").removePrefix("/")
+    if (attachPath.startsWith("mon_") || attachPath.startsWith("attachments/")) {
+        val rest = attachPath.removePrefix("attachments/")
+        return "http://${NgaImageHost.ATTACH_HOST}/attachments/$rest"
+    }
     return when {
         url.startsWith("http://") || url.startsWith("https://") || url.startsWith("data:") ||
             url.startsWith("file://") || url.startsWith("content://") -> url
