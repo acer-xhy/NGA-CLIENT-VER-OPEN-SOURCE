@@ -2,6 +2,7 @@ package com.client.androidnga.core.parse
 
 import com.alibaba.fastjson2.JSON
 import com.client.androidnga.core.data.bean.ThreadAppBean
+import com.client.androidnga.core.data.html.AttachmentData
 import com.client.androidnga.core.data.model.ThreadBasicInfo
 import com.client.androidnga.core.data.model.ThreadInfo
 import com.client.androidnga.core.data.model.ThreadPageInfo
@@ -53,6 +54,7 @@ class ThreadInfoAppParse {
                 lou = result.lou
                 alterInfo = result.alterinfo
                 vote = result.vote
+                score = result.vote_good
                 postDate = result.postdate
                 rawContent = result.content.ifEmpty {
                     result.subject
@@ -62,6 +64,7 @@ class ThreadInfoAppParse {
                     subject = threadBean.tsubject
                 }
                 clientModel = ThreadParseUtils.parseClientModel(result.from_client)
+                attachInfo = parseAttachInfo(result, basicInfo)
             }
             parseUserInfo(postInfo, result, iHtmlConfigService)
             postInfo.isThreadAuthor = postInfo.authorId == threadBean.tauthorid
@@ -106,6 +109,31 @@ class ThreadInfoAppParse {
             tid = threadBean.result[0].tid
         }
         return pageInfo
+    }
+
+    /**
+     * app_api 的附件字段叫 `attches`（NGA 自己的拼写），是个数组，元素结构与
+     * JSON 直出里的 `attachs` 相同，所以直接复用 [com.client.androidnga.core.data.bean.ThreadAttachBean]。
+     *
+     * 早先这里整块没解析，导致走兼容模式时楼层下方的「附件」区块整个不出现，
+     * 而正文里的 `[img]` 又是指向附件的相对路径，两边同时失效，用户看到的就是「一张图都没有」。
+     */
+    private fun parseAttachInfo(
+        result: ThreadAppBean.Result,
+        basicInfo: ThreadBasicInfo?,
+    ): List<AttachmentData> {
+        val attachs = result.attches ?: return emptyList()
+        val attachments = ArrayList<AttachmentData>(attachs.size)
+        for (bean in attachs) {
+            attachments.add(
+                AttachmentData().apply {
+                    attachUrl = bean.attachurl
+                    thumb = bean.thumb
+                    attachmentHost = basicInfo?.attachHost
+                }
+            )
+        }
+        return attachments
     }
 
     private fun parseBasicInfo(threadBean: ThreadAppBean): ThreadBasicInfo {

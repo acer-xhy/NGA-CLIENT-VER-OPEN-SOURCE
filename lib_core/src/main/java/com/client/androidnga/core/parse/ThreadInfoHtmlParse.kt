@@ -2,6 +2,7 @@ package com.client.androidnga.core.parse
 
 import com.alibaba.fastjson2.JSON
 import com.alibaba.fastjson2.JSONObject
+import com.client.androidnga.core.data.bean.ThreadAttachBean
 import com.client.androidnga.core.data.bean.ThreadBean
 import com.client.androidnga.core.data.bean.ThreadPageBean
 import com.client.androidnga.core.data.bean.ThreadPostBean
@@ -30,6 +31,15 @@ class ThreadInfoHtmlParse {
         private const val ROW_MARK = "id='post1strow"
 
         private const val DEFAULT_PAGE_SIZE = 20
+
+        /** 附件脚本的调用前缀（不含左括号）；参数整体按括号配对读取，不再靠正则猜边界 */
+        private const val ATTACH_CALL = "ubbcode.attach.load"
+
+        /** 参数开头必须是这两个选择器：同名函数在页面里还有别的调用形态，不能一律当附件块 */
+        private val ATTACH_HEADER = Regex("^\\s*'postattach\\d+'\\s*,\\s*'postcontent\\d+'\\s*,")
+
+        /** 数组结束后紧跟的第一个字符串参数就是 pid */
+        private val ATTACH_PID = Regex("^\\s*,\\s*'(\\d+)'")
 
         @JvmStatic
         @JvmOverloads
@@ -60,7 +70,8 @@ class ThreadInfoHtmlParse {
 
         val userMap = parseUsers(html)
         val subject = parseSubject(html)
-        val posts = parsePosts(rowSegments, meta.fid, realTid, currentPage, pageSize, userMap)
+        val attachMap = parseAttachments(html)
+        val posts = parsePosts(rowSegments, meta.fid, realTid, currentPage, pageSize, userMap, attachMap)
         if (posts.isEmpty()) {
             return null
         }
@@ -142,7 +153,8 @@ class ThreadInfoHtmlParse {
         tid: Int,
         currentPage: Int,
         pageSize: Int,
-        userMap: MutableMap<String, String>
+        userMap: MutableMap<String, String>,
+        attachMap: Map<Int, List<ThreadAttachBean>>
     ): Map<String, ThreadPostBean> {
         val posts = LinkedHashMap<String, ThreadPostBean>()
         segments.forEachIndexed { index, segment ->
@@ -172,6 +184,11 @@ class ThreadInfoHtmlParse {
                 this.level = null
                 this.alterinfo = null
                 this.vote = null
+                // 附件在网页里不是正文 img，而是行间的 ubbcode.attach.load(...)：
+                // 不还原这一块，回退到网页解析时「附件」区整块消失，正文里的相对路径也没人接。
+                this.attachs = attachMap[pid]?.let { list ->
+                    list.withIndex().associate { it.index.toString() to it.value }
+                }
             }
             posts[posts.size.toString()] = postBean
             ensureUser(userMap, authorId)
@@ -189,6 +206,132 @@ class ThreadInfoHtmlParse {
     /**
      * 网页正文是与 JSON 完全相同的 UBB 文本，只是用 <br/> 表示换行、并对少量字符做了 HTML 转义。
      */
+    /**
+     * 网页版把附件塞在行间的 `ubbcode.attach.load('postattachN','postcontentN',[ {...} ],'pid','tid','uid','ts','lou')`，
+     * 正文（postcontent）里只有指向附件的相对路径 BBCode，真正的文件清单在这儿。
+     *
+     * 按第一个参数（pid）索引：它与 `id='pidNAnchor'` 一一对应；lou 会因分页起点、删楼而偏移，对不上。
+     * 解析不出来时返回空表，楼层照常产出，只是没有附件区（与改动前一致，不会更差）。
+     *
+     * 用括号配对而不是一条正则：真机上出现过单楼 68 条附件的帖子，数组长到任何固定长度的
+     * 惰性匹配窗口都会提前收尾；附件名里带 `]` 或 `)` 时，纯字符类匹配还会把边界算错，
+     * 结果是整块附件静默消失、不报错。这里先定位调用、再按引号感知的括号配对取数组。
+     */
+    internal fun parseAttachments(html: String): Map<Int, List<ThreadAttachBean>> {
+        val result = HashMap<Int, List<ThreadAttachBean>>()
+        var cursor = 0
+        while (true) {
+            val marker = html.indexOf(ATTACH_CALL, cursor)
+            if (marker < 0) {
+                break
+            }
+            val argsOpen = marker + ATTACH_CALL.length
+            val argsClose = findClosing(html, argsOpen)
+            if (argsClose < 0) {
+                // 脚本被写坏了：后面的边界都不可信，停在这里，已解析到的照常返回
+                break
+            }
+            cursor = argsClose + 1
+
+            val args = html.substring(argsOpen + 1, argsClose)
+            if (!ATTACH_HEADER.containsMatchIn(args)) {
+                continue
+            }
+            val arrayOpen = args.indexOf('[')
+            if (arrayOpen < 0) {
+                continue
+            }
+            val arrayClose = findClosing(args, arrayOpen)
+            if (arrayClose < 0) {
+                continue
+            }
+            val pid = ATTACH_PID.find(args.substring(arrayClose + 1))
+                ?.groupValues?.get(1)?.toIntOrNull() ?: continue
+            val list = parseAttachArray(args.substring(arrayOpen + 1, arrayClose))
+            if (list.isNotEmpty()) {
+                result[pid] = list
+            }
+        }
+        return result
+    }
+
+    /**
+     * 从 [openIndex]（指向左括号）起找配对的右括号并返回其下标，找不到返回 -1。
+     *
+     * 必须跳过字符串字面量：附件名、描述里出现括号时按裸字符计数会把边界算歪。
+     * 同时识别 `\` 转义，避免 `\'` 提前结束字符串。
+     */
+    private fun findClosing(text: String, openIndex: Int): Int {
+        val open = text[openIndex]
+        val close = when (open) {
+            '(' -> ')'
+            '[' -> ']'
+            '{' -> '}'
+            else -> return -1
+        }
+        var depth = 0
+        var quote = ' '
+        var escaped = false
+        var i = openIndex
+        while (i < text.length) {
+            val c = text[i]
+            if (quote != ' ') {
+                when {
+                    escaped -> escaped = false
+                    c == '\\' -> escaped = true
+                    c == quote -> quote = ' '
+                }
+            } else {
+                when (c) {
+                    '\'', '"' -> quote = c
+                    open -> depth++
+                    close -> {
+                        depth--
+                        if (depth == 0) {
+                            return i
+                        }
+                    }
+                }
+            }
+            i++
+        }
+        return -1
+    }
+
+    /**
+     * 数组体是 JS 字面量（单引号、键名不带引号），不是 JSON，不能直接丢给 fastjson2。
+     * 每个元素形如 `{aid:'',url:'mon_202611/28/x.jpg',name:'x.jpg',type:'img',thumb:'56',dscp:'',size:'84',url_utf8_org_name:'temp.jpg'}`。
+     */
+    internal fun parseAttachArray(body: String): List<ThreadAttachBean> {
+        val list = mutableListOf<ThreadAttachBean>()
+        val objectPattern = Regex("\\{([^{}]*)\\}")
+        val fieldPattern = Regex("([A-Za-z_][A-Za-z0-9_]*)\\s*:\\s*'([^']*)'")
+        for (objectMatch in objectPattern.findAll(body)) {
+            val fields = HashMap<String, String>()
+            for (field in fieldPattern.findAll(objectMatch.groupValues[1])) {
+                fields[field.groupValues[1]] = field.groupValues[2]
+            }
+            val url = fields["url"] ?: continue
+            if (url.isEmpty()) {
+                continue
+            }
+            list.add(
+                ThreadAttachBean().apply {
+                    this.attachurl = url
+                    this.name = fields["name"] ?: url.substringAfterLast('/')
+                    this.type = fields["type"] ?: "img"
+                    this.thumb = fields["thumb"]
+                    this.dscp = fields["dscp"]
+                    this.aid = fields["aid"]
+                    this.size = fields["size"]?.toIntOrNull() ?: 0
+                    this.url_utf8_org_name = fields["url_utf8_org_name"]
+                    this.ext = this.name?.substringAfterLast('.', "")
+                }
+            )
+        }
+        return list
+    }
+
     private fun normalize(raw: String): String {
         var content = raw.replace(Regex("(?i)<br\\s*/?>"), "\n")
         content = unescape(content)

@@ -173,26 +173,35 @@ class ThreadInfoParse() {
                 postInfo.comments.addAll(parseCommentInfo(row, basicInfo, unresolved))
             }
             postInfo.isBlocked = parseConfig?.isBlocked(authorId.toString()) ?: false
+            // 附件必须先于渲染赋值：HtmlConvertFactory 是拿 row.attachInfo 拼「附件」区块的，
+            // 顺序反了就渲染出一份没有附件的 HTML，再写进缓存，之后每次读缓存都缺图。
+            postInfo.attachInfo = parsePostAttachInfo(row, basicInfo)
             postInfo.formatHtml = HtmlConvertFactory.convert(
                 postInfo,
                 basicInfo,
                 parseConfig
             )
-            postInfo.attachInfo = parsePostAttachInfo(row)
             postInfo.isComment = isComment(postInfo, row)
             postInfoList.add(postInfo)
         }
         return postInfoList
     }
 
-    private fun parsePostAttachInfo(postBean: ThreadPostBean): List<AttachmentData> {
+    /**
+     * 附件要带上下发的附件主机，否则 URL 会拼成 `http://null/attachments/...`。
+     *
+     * [basicInfo] 必须由调用方传入，不能读 [threadInfo]：这个方法是在
+     * `threadInfo = ThreadInfo().apply { ... }` 的 apply 块里被调用的，
+     * 那时字段还没赋值，读到的一直是 null。
+     */
+    private fun parsePostAttachInfo(postBean: ThreadPostBean, basicInfo: ThreadBasicInfo?): List<AttachmentData> {
         if (postBean.attachs != null) {
             val attachments: MutableList<AttachmentData> = ArrayList()
             for (entry in postBean.attachs!!.entries) {
                 val data = AttachmentData()
                 data.attachUrl = entry.value.attachurl
                 data.thumb = entry.value.thumb
-                data.attachmentHost = threadInfo?.basicInfo?.attachHost
+                data.attachmentHost = basicInfo?.attachHost
                 attachments.add(data)
             }
             return attachments

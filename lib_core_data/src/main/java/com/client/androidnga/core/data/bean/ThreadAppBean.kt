@@ -101,7 +101,7 @@ data class ThreadAppBean(
         @JvmField
         var alterinfo: String?,
         @JvmField
-        var attches: String?,
+        var attches: List<ThreadAttachBean>? = null,
         @JvmField
         var author: Author? = null,
         @JvmField
