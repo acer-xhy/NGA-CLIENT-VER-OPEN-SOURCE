@@ -98,8 +98,12 @@ android {
 
         // 桌面名称：preview 通道的测试包加后缀，避免和正式包在同一台机器上混在一起；
         // 正式包仍引用原字符串资源，不改动既有展示。
+        // 注意桌面图标读的是启动 Activity 的 label（launchable-activity），
+        // 不是 application 的 label——只改 appLabel 安装器里会变、桌面还是老名字，
+        // 两个都要跟着通道走。
         manifestPlaceholders = [
-                appLabel: updateChannel == 'preview' ? 'NGA客户端开源版(测试)' : '@string/label_activity_main'
+                appLabel: updateChannel == 'preview' ? 'NGA客户端开源版(测试)' : '@string/label_activity_main',
+                mainActivityLabel: updateChannel == 'preview' ? 'NGA客户端开源版(测试)' : '@string/app_name'
         ]
 
         ndk {
@@ -135,6 +139,11 @@ android {
             debuggable true
             minifyEnabled false
             buildConfigField "boolean", "UPDATE_ENABLED", "false"
+            // 桌面名称必须和正式包区分开：两者 applicationId 不同可以共存，
+            // 名字一样的话在桌面上根本分不清点的是哪一个。
+            // 桌面图标读的是启动 Activity 的 label，所以 mainActivityLabel 必须一起覆盖；
+            // release 仍走 defaultConfig 的 @string/label_activity_main + @string/app_name。
+            manifestPlaceholders = [appLabel: 'NGA测试版', mainActivityLabel: 'NGA测试版']
         }
     }
 
