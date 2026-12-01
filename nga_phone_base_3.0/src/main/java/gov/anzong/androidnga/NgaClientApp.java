@@ -35,6 +35,7 @@ import gov.anzong.androidnga.account.AccountDataScope;
 import sp.phone.common.UserManagerImpl;
 import sp.phone.common.VersionUpgradeHelper;
 import sp.phone.task.CheckInTask;
+import sp.phone.theme.ThemeManager;
 
 public class NgaClientApp extends Application {
 
@@ -56,6 +57,9 @@ public class NgaClientApp extends Application {
         ContextUtils.setApplication(this);
         initLogger();
         PreferenceUtils.transfer(this);
+        // 夜间策略要早于任何 Activity 创建写给系统（setApplicationNightMode 会持久到系统侧），
+        // 系统绘制启动画面时才知道应用用的是哪套主题，否则会按系统 uiMode 先画一帧错色。
+        ThemeManager.getInstance();
         // 冻结老版本本地数据的归属账号，必须早于任何切号动作
         AccountDataScope.INSTANCE.init();
         checkNewVersion();

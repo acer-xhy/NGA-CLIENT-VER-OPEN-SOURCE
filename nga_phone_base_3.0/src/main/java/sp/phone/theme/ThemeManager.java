@@ -1,6 +1,7 @@
 package sp.phone.theme;
 
 import android.app.Activity;
+import android.app.UiModeManager;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.TypedValue;
@@ -77,14 +78,50 @@ public class ThemeManager implements SharedPreferences.OnSharedPreferenceChangeL
 
     private void applyDayNightDelay(long delay) {
         ThreadUtils.postOnMainThreadDelay(() -> {
+            int mode;
             if (mNightModeFollowSystem) {
-                AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM);
+                mode = AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM;
             } else if (mNightMode) {
-                AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES);
+                mode = AppCompatDelegate.MODE_NIGHT_YES;
             } else {
-                AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO);
+                mode = AppCompatDelegate.MODE_NIGHT_NO;
             }
+            AppCompatDelegate.setDefaultNightMode(mode);
+            applySystemNightMode(mode);
         }, delay);
+    }
+
+    /**
+     * 同时向系统声明应用夜间主题。
+     * <p>
+     * API 31+ 系统绘制启动画面、系统弹窗等是在应用进程外解析资源的，
+     * 只调 {@link AppCompatDelegate#setDefaultNightMode(int)} 它们读不到，
+     * 必须由 {@link UiModeManager#setApplicationNightMode(int)} 声明，
+     * 否则冷启动第一帧会按系统 uiMode 画成另一种配色。
+     */
+    private void applySystemNightMode(int appCompatMode) {
+        UiModeManager uiModeManager = (UiModeManager) mContext.getSystemService(Context.UI_MODE_SERVICE);
+        if (uiModeManager == null) {
+            return;
+        }
+        int mode;
+        switch (appCompatMode) {
+            case AppCompatDelegate.MODE_NIGHT_YES:
+                mode = UiModeManager.MODE_NIGHT_YES;
+                break;
+            case AppCompatDelegate.MODE_NIGHT_NO:
+                mode = UiModeManager.MODE_NIGHT_NO;
+                break;
+            default:
+                // 跟随系统：不锁定，交回系统决定
+                mode = UiModeManager.MODE_NIGHT_AUTO;
+                break;
+        }
+        try {
+            uiModeManager.setApplicationNightMode(mode);
+        } catch (Exception ignored) {
+            // 个别 ROM 未实现，AppCompatDelegate 那条路径仍然生效
+        }
     }
 
     private void applyDayNight() {
