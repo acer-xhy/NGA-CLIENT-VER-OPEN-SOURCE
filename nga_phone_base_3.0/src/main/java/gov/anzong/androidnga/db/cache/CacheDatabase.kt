@@ -19,7 +19,7 @@ import gov.anzong.androidnga.account.AccountDataScope
  */
 @Database(
     entities = [CacheTopicEntity::class, CachePageEntity::class, CachePostEntity::class],
-    version = 7,
+    version = 8,
     exportSchema = true
 )
 abstract class CacheDatabase : RoomDatabase() {
@@ -243,6 +243,62 @@ abstract class CacheDatabase : RoomDatabase() {
         }
 
         /**
+         * 7→8：cache_post 的 reputation 改成可空。
+         *
+         * 匿名楼与资料缺失的占位用户在 __U 里不带 rvrc，服务端本来就没给威望，之前用 0f 兜底，
+         * 落库后与"真的 0 威望"再也分不开。改成可空后 null 表示没拿到，界面显示「未知」。
+         *
+         * SQLite 不支持改列的可空性，只能重建表。旧数据里这一列都是实数（老代码没写过 null），
+         * 搬过来仍然是数字，升级后不会把已有的威望误显示成「未知」。
+         */
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `cache_post_new` (" +
+                            "`uid` TEXT NOT NULL, `pid` INTEGER NOT NULL, `tid` INTEGER NOT NULL, " +
+                            "`page` INTEGER NOT NULL, `fid` INTEGER NOT NULL, `author` TEXT, " +
+                            "`authorId` INTEGER NOT NULL, `lou` INTEGER NOT NULL, `subject` TEXT, `vote` TEXT, " +
+                            "`score` INTEGER NOT NULL, `postDate` TEXT, `signature` TEXT, `alterInfo` TEXT, " +
+                            "`formatHtml` TEXT, `rawContent` TEXT, `clientModel` TEXT, `isBlocked` INTEGER NOT NULL, " +
+                            "`isAnonymous` INTEGER NOT NULL, `isMuted` INTEGER NOT NULL, `muteTime` TEXT, " +
+                            "`isNuked` INTEGER NOT NULL, `isThreadAuthor` INTEGER NOT NULL, `postCount` TEXT, " +
+                            "`reputation` REAL, `memberGroup` TEXT, `avatarUrl` TEXT, " +
+                            "`imageUrlListJson` TEXT, `isComment` INTEGER NOT NULL, `commentsJson` TEXT, " +
+                            "`attachInfoJson` TEXT, `previousHtml` TEXT, `previousRawContent` TEXT, " +
+                            "`remoteDeleted` INTEGER NOT NULL DEFAULT 0, `contentHash` TEXT, " +
+                            "`verifiedAt` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`uid`, `tid`, `pid`))"
+                )
+                db.execSQL(
+                    "INSERT OR REPLACE INTO `cache_post_new` (" +
+                            "`uid`, `pid`, `tid`, `page`, `fid`, `author`, `authorId`, `lou`, `subject`, `vote`, " +
+                            "`score`, `postDate`, `signature`, `alterInfo`, `formatHtml`, `rawContent`, " +
+                            "`clientModel`, `isBlocked`, `isAnonymous`, `isMuted`, `muteTime`, `isNuked`, " +
+                            "`isThreadAuthor`, `postCount`, `reputation`, `memberGroup`, `avatarUrl`, " +
+                            "`imageUrlListJson`, `isComment`, `commentsJson`, `attachInfoJson`, `previousHtml`, " +
+                            "`previousRawContent`, `remoteDeleted`, `contentHash`, `verifiedAt`) " +
+                            "SELECT `uid`, `pid`, `tid`, `page`, `fid`, `author`, `authorId`, `lou`, " +
+                            "`subject`, `vote`, `score`, `postDate`, `signature`, `alterInfo`, `formatHtml`, " +
+                            "`rawContent`, `clientModel`, `isBlocked`, `isAnonymous`, `isMuted`, `muteTime`, " +
+                            "`isNuked`, `isThreadAuthor`, `postCount`, `reputation`, `memberGroup`, `avatarUrl`, " +
+                            "`imageUrlListJson`, `isComment`, `commentsJson`, `attachInfoJson`, `previousHtml`, " +
+                            "`previousRawContent`, `remoteDeleted`, `contentHash`, `verifiedAt` FROM `cache_post`"
+                )
+                db.execSQL("DROP TABLE `cache_post`")
+                db.execSQL("ALTER TABLE `cache_post_new` RENAME TO `cache_post`")
+
+                // 老版本把"没拿到威望"兜底成 0f 落库，凡是服务端没给 rvrc 的楼，存下来的都是这个假 0。
+                // 匿名楼（__U 里本来就不带 rvrc）与资料缺失的占位用户（author 形如 UID:123）都属于这类，
+                // 它们的 0 不代表任何真实威望，统一置 NULL，升级后才显示「未知」而不是「0.0」。
+                // 真实用户即使威望就是 0，isAnonymous 为 0、author 也不是 UID: 形式，不会被误清。
+                db.execSQL("UPDATE `cache_post` SET `reputation` = NULL WHERE `isAnonymous` = 1")
+                db.execSQL(
+                    "UPDATE `cache_post` SET `reputation` = NULL " +
+                            "WHERE `author` LIKE 'UID:%' AND (`memberGroup` IS NULL OR `memberGroup` = '')"
+                )
+            }
+        }
+
+        /**
          * 只看某人已经改成独立页面、完全走网络，不再往这个库写作者发言。
          * 旧版本可能留下 page = 0 的作者缓存槽（正常整帖页从 1 开始），
          * 每次打开库时顺手清掉，避免这些死数据继续占体积。
@@ -266,7 +322,7 @@ abstract class CacheDatabase : RoomDatabase() {
                             DB_NAME
                         ).addMigrations(
                             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
-                            MIGRATION_5_6, MIGRATION_6_7
+                            MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8
                         )
                             .addCallback(CLEANUP_CALLBACK)
                             .build()

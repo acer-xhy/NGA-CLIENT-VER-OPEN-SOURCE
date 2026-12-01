@@ -96,7 +96,8 @@ class ThreadInfoAppParse {
                 iHtmlConfigService?.isBlocked(postInfo.authorId.toString()) ?: false
             postInfo.signature = it.signature
             postInfo.memberGroup = it.member
-            postInfo.reputation = it.rvrc?.toFloatOrNull()?.div(10.0f) ?: 0f
+            // 同上：缺 rvrc 保持 null，交给显示层显示「未知」
+            postInfo.reputation = it.rvrc?.toFloatOrNull()?.div(10.0f)
         }
     }
 

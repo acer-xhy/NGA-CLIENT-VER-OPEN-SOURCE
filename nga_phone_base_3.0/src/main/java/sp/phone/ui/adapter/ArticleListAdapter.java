@@ -26,6 +26,7 @@ import com.justwen.androidnga.base.router.Router;
 import java.text.MessageFormat;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -353,7 +354,7 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
                 && a.isNuked == b.isNuked
                 && a.isThreadAuthor == b.isThreadAuthor
                 && TextUtils.equals(a.postCount, b.postCount)
-                && a.reputation == b.reputation
+                && Objects.equals(a.reputation, b.reputation)
                 && TextUtils.equals(a.memberGroup, b.memberGroup)
                 && TextUtils.equals(a.avatarUrl, b.avatarUrl)
                 && a.imageUrlList.equals(b.imageUrlList)
@@ -759,9 +760,20 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
         holder.scoreTv.setText(MessageFormat.format("{0}", row.score));
 
         holder.detailTv.setText(String.format("级别：%s   威望：%s   发帖：%s",
-                postInfo.memberGroup, postInfo.reputation, formatPostCount(postInfo.postCount)));
+                postInfo.memberGroup, formatReputation(postInfo.reputation),
+                formatPostCount(postInfo.postCount)));
         bindCacheState(holder, row);
 
+    }
+
+    /**
+     * 楼层资料里的威望。
+     *
+     * null 表示这一楼没拿到威望值（匿名楼、资料缺失的占位用户在 {@code __U} 里不带 rvrc），
+     * 不是 0 威望，显示「未知」；有值时保持原来 {@code %s} 的输出形态（1.0、1.2）。
+     */
+    private static String formatReputation(Float reputation) {
+        return reputation == null ? "未知" : String.valueOf(reputation);
     }
 
     /**

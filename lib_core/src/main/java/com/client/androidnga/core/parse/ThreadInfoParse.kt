@@ -311,7 +311,8 @@ class ThreadInfoParse() {
             val groupObj = JSON.parseObject(threadBean!!.__U["__GROUPS"])
             memberGroup = groupObj.getJSONObject(userBean.memberid).getString("0")
             postCount = userBean.postnum;
-            reputation = userBean.rvrc?.toFloatOrNull()?.div(10.0f) ?: 0f
+            // 缺 rvrc 就是没拿到，保持 null，不要再兜成 0f：那会把"未知"显示成"0.0 威望"
+            reputation = userBean.rvrc?.toFloatOrNull()?.div(10.0f)
             author = if (isAnonymous) {
                 ThreadParseUtils.parseAnonymousName(userBean.username)
             } else {

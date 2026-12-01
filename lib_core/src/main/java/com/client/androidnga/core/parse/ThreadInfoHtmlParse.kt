@@ -451,6 +451,9 @@ class ThreadInfoHtmlParse {
 
     /**
      * 用户在 __U 里缺失时（网页对被屏蔽账号不输出资料），补一份最小资料，保证不会因为 NPE 整帖解析失败。
+     *
+     * 注意这条分支与「匿名楼层」不是一回事：匿名楼在 __U 里是有条目的（键为 -1），
+     * 只是条目里不带 rvrc / postnum，走的是正常解析路径。这里补的是连条目都没有的账号。
      */
     private fun ensureUser(userMap: MutableMap<String, String>, authorId: Int) {
         val key = authorId.toString()
@@ -461,9 +464,9 @@ class ThreadInfoHtmlParse {
         user["uid"] = authorId
         user["username"] = "UID:$authorId"
         user["memberid"] = "-1"
-        // 不补 postnum：资料本来就没拿到，占位成 "0" 会显示成"这个号一帖没发过"，
-        // 留着缺失，解析出的 postCount 为 null，由显示层统一显示「未知」。
-        user["rvrc"] = "0"
+        // 不补 postnum / rvrc：资料本来就没拿到，占位成 "0" 会显示成"这个号一帖没发过"
+        // 和"0.0 威望"，留着缺失即可，解析出的 postCount / reputation 都是 null，
+        // 由显示层统一显示「未知」。
         user["yz"] = "0"
         user["buffs"] = JSONObject()
         userMap[key] = user.toJSONString()

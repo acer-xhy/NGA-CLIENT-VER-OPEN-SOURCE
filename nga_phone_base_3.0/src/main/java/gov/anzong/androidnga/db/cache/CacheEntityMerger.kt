@@ -104,7 +104,7 @@ object CacheEntityMerger {
             clientModel = new.clientModel.ifBlank(old.clientModel),
             muteTime = new.muteTime.ifBlank(old.muteTime),
             postCount = new.postCount.ifBlank(old.postCount),
-            reputation = maxOf(old.reputation, new.reputation),
+            reputation = mergeReputation(old.reputation, new.reputation),
             memberGroup = new.memberGroup.ifBlank(old.memberGroup),
             avatarUrl = new.avatarUrl.ifBlank(old.avatarUrl),
             imageUrlListJson = mergeJsonArray(old.imageUrlListJson, new.imageUrlListJson),
@@ -120,6 +120,23 @@ object CacheEntityMerger {
             // 这次请求里又出现了，说明云端没删，清掉删除标记
             remoteDeleted = false
         )
+    }
+
+    /**
+     * 威望合并。
+     *
+     * `null` 是"这次没拿到"（匿名楼、资料缺失的占位用户），不是 0 威望，所以不能直接
+     * 拿 0 参与取大——否则一次匿名楼的写入就会把已知的威望抹成 0。一边有一边没有时保留
+     * 有值的那边；两边都有仍按原来的取大，避免先写入的旧小值覆盖新值。
+     */
+    private fun mergeReputation(old: Float?, new: Float?): Float? {
+        if (old == null) {
+            return new
+        }
+        if (new == null) {
+            return old
+        }
+        return maxOf(old, new)
     }
 
     private fun mergeJsonArray(oldJson: String?, newJson: String?): String? {

@@ -166,10 +166,14 @@ class ThreadPostInfo : JavaBean {
     var postCount: String? = null
 
     /**
-     * 威望
+     * 威望。
+     *
+     * `null` 表示这一楼没拿到威望值，**不是** 0 威望：匿名楼与资料缺失的占位用户在 `__U` 里
+     * 不带 `rvrc`，服务端本来就没给。此前用 0f 兜底，把"不知道"显示成了"0.0"。
+     * 显示层按 null 显示「未知」；缓存里这一列因此必须可空，见 CacheDatabase 的 7→8 迁移。
      */
     @JvmField
-    var reputation: Float = 0f
+    var reputation: Float? = null
 
     /**
      * 用户组

@@ -44,7 +44,8 @@ data class CachePostEntity(
     val isNuked: Boolean,
     val isThreadAuthor: Boolean,
     val postCount: String?,
-    val reputation: Float,
+    /** 威望，null 表示这一楼没拿到（匿名楼、资料缺失），不是 0 威望 */
+    val reputation: Float?,
     val memberGroup: String?,
     /** 头像 URL，不存图片 */
     val avatarUrl: String?,

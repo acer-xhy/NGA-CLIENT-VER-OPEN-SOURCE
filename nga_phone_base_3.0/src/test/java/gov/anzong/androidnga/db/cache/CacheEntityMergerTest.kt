@@ -24,7 +24,8 @@ class CacheEntityMergerTest {
         previousHtml: String? = null,
         previousRaw: String? = null,
         remoteDeleted: Boolean = false,
-        lou: Int = 0
+        lou: Int = 0,
+        reputation: Float? = 0f
     ) = CachePostEntity(
         uid = uid,
         pid = pid,
@@ -50,7 +51,7 @@ class CacheEntityMergerTest {
         isNuked = false,
         isThreadAuthor = false,
         postCount = null,
-        reputation = 0f,
+        reputation = reputation,
         memberGroup = null,
         avatarUrl = null,
         imageUrlListJson = null,
@@ -191,6 +192,49 @@ class CacheEntityMergerTest {
         val merged = CacheEntityMerger.mergePost(old, new)
 
         assertEquals("第一行\n第二行", merged.previousRawContent)
+    }
+
+    @Test
+    fun mergePostAnonymousWriteDoesNotWipeKnownReputation() {
+        // 匿名楼在 __U 里不带 rvrc，解析出 null。若把它当 0 参与取大，
+        // 一次匿名楼的写入就会把这一楼已知的威望抹成 0。
+        val old = post(tid = 200, pid = 888, raw = "正文", reputation = 1.2f)
+        val new = post(tid = 200, pid = 888, raw = "正文", reputation = null)
+
+        val merged = CacheEntityMerger.mergePost(old, new)
+
+        assertEquals(1.2f, merged.reputation)
+    }
+
+    @Test
+    fun mergePostReputationFilledWhenPreviouslyUnknown() {
+        val old = post(tid = 200, pid = 888, raw = "正文", reputation = null)
+        val new = post(tid = 200, pid = 888, raw = "正文", reputation = 0f)
+
+        val merged = CacheEntityMerger.mergePost(old, new)
+
+        // 0 是合法威望（新号），要能盖掉「未知」
+        assertEquals(0f, merged.reputation)
+    }
+
+    @Test
+    fun mergePostReputationTakesLargerWhenBothKnown() {
+        val old = post(tid = 200, pid = 888, raw = "正文", reputation = 1.2f)
+        val new = post(tid = 200, pid = 888, raw = "正文", reputation = 0.8f)
+
+        val merged = CacheEntityMerger.mergePost(old, new)
+
+        assertEquals(1.2f, merged.reputation)
+    }
+
+    @Test
+    fun mergePostReputationStaysNullWhenBothUnknown() {
+        val old = post(tid = 200, pid = 888, raw = "正文", reputation = null)
+        val new = post(tid = 200, pid = 888, raw = "正文", reputation = null)
+
+        val merged = CacheEntityMerger.mergePost(old, new)
+
+        assertNull(merged.reputation)
     }
 
     @Test
