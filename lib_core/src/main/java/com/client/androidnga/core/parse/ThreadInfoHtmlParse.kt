@@ -461,7 +461,8 @@ class ThreadInfoHtmlParse {
         user["uid"] = authorId
         user["username"] = "UID:$authorId"
         user["memberid"] = "-1"
-        user["postnum"] = "0"
+        // 不补 postnum：资料本来就没拿到，占位成 "0" 会显示成"这个号一帖没发过"，
+        // 留着缺失，解析出的 postCount 为 null，由显示层统一显示「未知」。
         user["rvrc"] = "0"
         user["yz"] = "0"
         user["buffs"] = JSONObject()

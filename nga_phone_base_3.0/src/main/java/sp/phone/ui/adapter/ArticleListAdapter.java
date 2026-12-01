@@ -758,9 +758,30 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
         holder.postTimeTv.setText(postInfo.postDate);
         holder.scoreTv.setText(MessageFormat.format("{0}", row.score));
 
-        holder.detailTv.setText(String.format("级别：%s   威望：%s   发帖：%s", postInfo.memberGroup, postInfo.reputation, postInfo.postCount));
+        holder.detailTv.setText(String.format("级别：%s   威望：%s   发帖：%s",
+                postInfo.memberGroup, postInfo.reputation, formatPostCount(postInfo.postCount)));
         bindCacheState(holder, row);
 
+    }
+
+    /**
+     * 楼层资料里的发帖数。
+     *
+     * 匿名楼在 {@code __U} 里只带 username / memberid，服务端不给 postnum，解析结果就是 null，
+     * 直接交给 {@code %s} 会在界面上打出字面量 "null"。这里统一兜底成「未知」。
+     *
+     * 同时挡住字符串形态的 "null"：App 通道的 {@code it.postnum.toString()} 是对可空值调用，
+     * 字段一旦缺失就会得到这个字面量，缓存里也可能已经存过。
+     */
+    private static String formatPostCount(String postCount) {
+        if (postCount == null) {
+            return "未知";
+        }
+        String trimmed = postCount.trim();
+        if (trimmed.isEmpty() || "null".equalsIgnoreCase(trimmed)) {
+            return "未知";
+        }
+        return trimmed;
     }
 
     /**
