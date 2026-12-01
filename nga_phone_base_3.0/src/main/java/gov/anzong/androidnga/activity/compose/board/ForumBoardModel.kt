@@ -279,18 +279,18 @@ class ForumBoardModel {
 
     /**
      * 按传入的 id 顺序重排收藏列表并落盘，供拖动排序使用。
-     * 未出现在 orderIds 里的条目按原顺序补在末尾，避免并发增删时丢条目。
+     *
+     * 重排规则本身在 [HomeBoardOrder.resolve]：按 id 顺序、重复 id 只取一次、
+     * 未出现的条目按原顺序补末尾，返回值长度恒等于原列表。
+     * 这里只负责"没变化就不落盘"和副作用。
      */
     fun applyBookmarkOrder(orderIds: List<String>) {
         val children = bookmarkBoard.children ?: return
         if (children.size <= 1) {
             return
         }
-        val byId = children.associateBy { it.id }
-        val reordered = ArrayList<BoardEntity>(children.size)
-        orderIds.forEach { id -> byId[id]?.let { reordered.add(it) } }
-        children.forEach { if (!reordered.contains(it)) reordered.add(it) }
-        if (reordered.size != children.size || reordered == children) {
+        val reordered = HomeBoardOrder.resolve(children, { it.id }, orderIds)
+        if (reordered == children) {
             return
         }
         children.clear()
