@@ -13,6 +13,7 @@ import org.apache.commons.io.IOUtils;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
+import java.util.regex.Pattern;
 
 import gov.anzong.androidnga.R;
 import gov.anzong.androidnga.Utils;
@@ -33,8 +34,30 @@ public final class ProxyBridge {
         toast = mtoast;
     }
 
+    /**
+     * 只允许投票页 `vote.js` 生成的那两类 query（投票、结算）。
+     *
+     * 这个桥挂在开启了 JavaScript 的投票 WebView 上，且请求会带上当前登录态的 cookie。
+     * 不设限的话，任何能在这个 WebView 里执行的脚本都能借用户身份请求任意 nuke.php
+     * 接口（删帖、改签名、发帖等），即 CWE-79 在桥侧的放大。
+     *
+     * 双重限制：前缀固定 `__lib=vote&`，其余只允许 query 里合法出现的字符；
+     * tid / voteid 都是数字与逗号，再长的合法请求也远小于这里的长度上限。
+     */
+    private static final Pattern ALLOWED_QUERY =
+            Pattern.compile("^__lib=vote&[A-Za-z0-9_=&,.%+\\-]{0,256}$");
+
+    /** 供 [:postURL] 与单元测试共用：入参是否是可以放行的投票 query。 */
+    static boolean isAllowedQuery(String url) {
+        return url != null && ALLOWED_QUERY.matcher(url).matches();
+    }
+
     @JavascriptInterface
     public void postURL(String url) {
+        if (!isAllowedQuery(url)) {
+            NLog.e("ProxyBridge", "reject unexpected postURL: " + url);
+            return;
+        }
         ActivityUtils.getInstance().noticeSaying("正在提交...", context);
         (new AsyncTask<String, Integer, String>() {
             @Override
