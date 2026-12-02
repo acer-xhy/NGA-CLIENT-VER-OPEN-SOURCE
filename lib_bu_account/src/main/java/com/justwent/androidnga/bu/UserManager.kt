@@ -24,6 +24,15 @@ object UserManager : IUserManagerService {
     private var userListLiveData: MutableLiveData<List<User>> = MutableLiveData(emptyList())
 
     /**
+     * 头像地址的变更计数。
+     *
+     * [User.equals] 只比 uid，改完头像后整份列表跟旧值仍然「相等」，LiveData → Compose 的
+     * structuralEqualityPolicy 会判成没变化而跳过重组，于是侧边栏还挂着默认头像，
+     * 要等下次进程重启才更新。这里单独发一个只增计数，专门用来叫醒头像那一块。
+     */
+    private var avatarVersionLiveData: MutableLiveData<Int> = MutableLiveData(0)
+
+    /**
      * 账号状态的唯一串行执行器。
      *
      * 读库、切换、新增、删除、改头像全部在这条线程上按入队顺序执行；主线程只负责
@@ -270,6 +279,14 @@ object UserManager : IUserManagerService {
         return activeIndexLiveData
     }
 
+    /**
+     * 头像变更计数，见 [avatarVersionLiveData]。读侧只需要 observe 它建立依赖，
+     * 真正的头像地址仍从 [getUserListLiveData] 或 [getActiveUser] 取。
+     */
+    public fun getAvatarVersionLiveData(): MutableLiveData<Int> {
+        return avatarVersionLiveData
+    }
+
     fun getActiveUser(): User? {
         return activeUser
     }
@@ -510,6 +527,8 @@ object UserManager : IUserManagerService {
             writeSnapshot(userList)
             persistUsers(listOf(target))
             publishState(activeIndex)
+            // 列表内容与旧值 equals 相等，光发 publishState 叫不醒头像控件，另发一次计数
+            avatarVersionLiveData.postValue((avatarVersionLiveData.value ?: 0) + 1)
         }
     }
 }

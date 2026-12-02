@@ -35,6 +35,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -199,6 +200,16 @@ class NavigationDrawerFragment : BaseComposeFragment() {
         }
         val userList = UserManager.getUserListLiveData().observeAsState(emptyList())
         val userCount = userList.value.size
+        // User.equals 只比 uid，头像字段改了列表也「没变化」，Compose 会跳过重组，
+        // 所以另观察一个只增计数，用它当 key 把头像区域重建一次。
+        val avatarVersion = UserManager.getAvatarVersionLiveData().observeAsState(0)
+        // 换机器、重新登录后本地没有头像地址：进抽屉时补拉一次资料，避免一直挂着默认头像
+        val activeAvatarUrl = userList.value.getOrNull(activeIndex)?.avatarUrl
+        LaunchedEffect(userCount, activeAvatarUrl) {
+            if (userCount > 0 && activeAvatarUrl.isNullOrEmpty()) {
+                viewModel.loadAvatarIfAbsent()
+            }
+        }
 
         Box(
             modifier = Modifier
@@ -214,11 +225,13 @@ class NavigationDrawerFragment : BaseComposeFragment() {
             ) { index ->
                 Box(modifier = Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp)) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        if (userCount > 0) {
-                            val user = userList.value[index % userCount]
-                            UserAvatarView(user, userCount)
-                        } else {
-                            UserAvatarView()
+                        key(avatarVersion.value) {
+                            if (userCount > 0) {
+                                val user = userList.value[index % userCount]
+                                UserAvatarView(user, userCount)
+                            } else {
+                                UserAvatarView()
+                            }
                         }
                     }
                 }

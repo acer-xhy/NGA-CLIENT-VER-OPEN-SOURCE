@@ -10,6 +10,9 @@ import androidx.core.content.ContextCompat.startActivity
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.client.androidnga.account.profile.ProfileRepository
+import com.client.androidnga.core.parse.ForumParsekUtils
 import com.justwen.androidnga.base.router.Router
 import com.justwent.androidnga.bu.UserManager
 import gov.anzong.androidnga.R
@@ -22,6 +25,9 @@ import gov.anzong.androidnga.activity.compose.board.ForumBoardViewModel.removeAl
 import gov.anzong.androidnga.arouter.ARouterConstants
 import gov.anzong.androidnga.base.util.PreferenceUtils
 import gov.anzong.androidnga.common.PreferenceKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import sp.phone.common.User
 import sp.phone.param.ParamKey
 import sp.phone.ui.fragment.dialog.AddBoardDialogFragment
@@ -32,6 +38,8 @@ import sp.phone.util.ActivityUtils
 class NavigationDrawerViewModel : ViewModel() {
 
     val replyCount: MutableLiveData<Int> = MutableLiveData()
+
+    private val profileRepository = ProfileRepository()
 
     init {
         replyCount.value = PreferenceUtils.getData(PreferenceKey.KEY_REPLY_COUNT, 0)
@@ -48,6 +56,34 @@ class NavigationDrawerViewModel : ViewModel() {
             .navigation(
                 activity, 1
             )
+    }
+
+    /**
+     * 侧边栏头像兜底。
+     *
+     * 本地账号信息里的 avatar_url 只在打开过一次个人资料页时才会写回，所以换机器、
+     * 重新登录、或者清过数据之后，抽屉里一直挂着默认头像。这里在当前账号没有头像地址时
+     * 补拉一次自己的资料，拿到头像就写回 [UserManager]（写回会触发头像区重建）。
+     *
+     * 只补一次、失败静默：拿到头像或者拉不到都不影响其它功能，下次打开抽屉还会再试。
+     */
+    fun loadAvatarIfAbsent() {
+        val user = UserManager.getActiveUser() ?: return
+        if (!user.avatarUrl.isNullOrEmpty()) {
+            return
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                profileRepository.loadProfile(uid = user.userId)
+            }
+            if (!result.isSuccess()) {
+                return@launch
+            }
+            val avatar = ForumParsekUtils.parseAvatarUrl(result.data?.avatar) ?: ""
+            if (avatar.isNotEmpty()) {
+                UserManager.setAvatarUrl(user.userId, avatar)
+            }
+        }
     }
 
     fun startProfilePage(activity: Activity, user: User) {
