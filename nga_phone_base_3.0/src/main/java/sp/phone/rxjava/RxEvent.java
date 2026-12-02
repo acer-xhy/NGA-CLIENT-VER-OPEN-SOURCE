@@ -12,6 +12,12 @@ public class RxEvent {
 
     public static final int EVENT_ARTICLE_GO_FLOOR = 3;
 
+    /**
+     * 站内跳楼：arg 是楼层号（lou，0 是楼主），obj 是 tid。
+     * 由帖子页自己算页码、切页并定位，避免为了一楼另开一个单楼的帖子页。
+     */
+    public static final int EVENT_ARTICLE_LOCATE_POST = 9;
+
     public static final int EVENT_ARTICLE_TAB_UPDATE = 1;
 
     public static final int EVENT_INSERT_EMOTICON = 5;

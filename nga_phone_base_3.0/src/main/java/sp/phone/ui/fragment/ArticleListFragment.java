@@ -9,6 +9,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.PopupMenu;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.recyclerview.widget.DividerItemDecoration;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -305,10 +306,85 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
     @Override
     protected void accept(@NonNull RxEvent rxEvent) {
         if (rxEvent.what == RxEvent.EVENT_ARTICLE_GO_FLOOR
-                && rxEvent.arg + 1 == mRequestParam.page
-                && rxEvent.obj != null) {
-            mListView.scrollToPosition((Integer) rxEvent.obj);
+                && rxEvent.arg + 1 == mRequestParam.page) {
+            // 事件只是「目标页已经在了，现在就试一次」的提醒；
+            // 要跳到哪一楼写在 ArticleShareViewModel 里，见 applyLocateFloorIfReady
+            applyLocateFloorIfReady();
         }
+    }
+
+    /**
+     * 站内跳楼：把 ViewModel 里挂给这一页的目标楼层号落到列表上。
+     *
+     * 目标由 [ArticleTabFragment] 在切页前写进 ViewModel，这一页在数据真正填完后再来取，
+     * 所以不需要「切页 → 等固定时间 → 再发事件」那一套：数据没到就先不消费，
+     * 等 [setData] 填完列表自然会再来一次。取到就清掉，以后回到这一页不会重复跳。
+     *
+     * ViewModel 存的是**楼层号**，这里按 `row.lou` 查实际下标再滚：服务端每页固定 20 格、
+     * 删楼不补位，下标和 lou 不是一回事（第 1 页缺 8 楼时，下标 8 对应的是 9 楼）。
+     * 目标不存在（服务端缺格且本地也没缓存过）就提示一次、不移动，不静默钳到末条。
+     *
+     * 定位方式和阅读进度一致：紧接着 Adapter.setData() 设置首帧锚点，不 post，
+     * 否则首帧先按 0 楼填一屏、滚动生效后再填一屏。
+     */
+    private void applyLocateFloorIfReady() {
+        if (mRequestParam == null || mThreadInfo == null || mArticleAdapter == null || mListView == null) {
+            return;
+        }
+        // 作者页的 lou 是「作者发言序号」，每页从 0 重排，按原帖 lou 定位会落到错误楼层
+        if (isAuthorFiltered()) {
+            return;
+        }
+        int count = mArticleAdapter.getItemCount();
+        if (count <= 0) {
+            return;
+        }
+        ArticleShareViewModel viewModel = getActivityViewModelProvider().get(ArticleShareViewModel.class);
+        int targetLou = viewModel.consumeLocateFloor(mRequestParam.page);
+        if (targetLou < 0) {
+            return;
+        }
+        int target = indexOfFloor(mThreadInfo.postInfoList, targetLou);
+        if (target < 0) {
+            // 目标已经被取走，所以「提示一次」不需要额外标志位：下次不会再走到这里
+            Toast.makeText(getContext(), R.string.locate_floor_missing, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        RecyclerView.LayoutManager layoutManager = mListView.getLayoutManager();
+        if (layoutManager instanceof LinearLayoutManager) {
+            ((LinearLayoutManager) layoutManager).scrollToPositionWithOffset(target, 0);
+        }
+    }
+
+    /**
+     * 在按 lou 升序排列的楼层列表里找目标楼，找不到返回 -1。
+     *
+     * 用二分而不是线性扫：一页虽然只有几十楼，但这个方法会在 setData 与 onResume
+     * 两条路径上被调用，长帖里也不值得每次都从头扫一遍。
+     * 找不到时不去「就近取一个」——定位到错误的楼层比不移动更伤体验。
+     */
+    static int indexOfFloor(List<ThreadPostInfo> rows, int lou) {
+        if (rows == null || rows.isEmpty()) {
+            return -1;
+        }
+        int lo = 0;
+        int hi = rows.size() - 1;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            ThreadPostInfo row = rows.get(mid);
+            if (row == null) {
+                return -1;
+            }
+            if (row.lou == lou) {
+                return mid;
+            }
+            if (row.lou < lou) {
+                lo = mid + 1;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        return -1;
     }
 
     @Override
@@ -502,6 +578,7 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
         mArticleAdapter.setData(data);
         PerfTrace.INSTANCE.mark("setData.end", mRequestParam.tid, mRequestParam.page, "");
         restoreProgressIfNeeded();
+        applyLocateFloorIfReady();
     }
 
     @Override
@@ -510,6 +587,9 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
         PerfTrace.INSTANCE.mark("frag.resume", traceTid(), tracePage(),
                 "inst=" + System.identityHashCode(this));
         super.onResume();
+        // 目标页早就有数据（比如跳同一页、或切走再切回来）时不会再有 setData，
+        // 这里补一次消费；数据没到就什么都不做，等 setData。
+        applyLocateFloorIfReady();
     }
 
     @Override

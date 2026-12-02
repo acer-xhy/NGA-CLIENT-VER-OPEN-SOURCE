@@ -348,11 +348,14 @@ public class ArticleTabFragment extends BaseRxFragment {
 
     @Override
     public void onResume() {
+        // 必须先走 super：BaseRxFragment 在这里把 RESUME 推给 LifecycleProvider。
+        // 反过来的话，订阅建立时 BehaviorSubject 当前值还是上次 onPause 留下的 PAUSE，
+        // bindUntilEvent(PAUSE) 的 take(1) 一订阅就命中并直接完成，之后 [原帖] 全收不到。
+        super.onResume();
         if (mFam != null) {
             mFam.collapse();
         }
         registerRxBus(FragmentEvent.PAUSE);
-        super.onResume();
     }
 
     @Override
@@ -627,6 +630,34 @@ public class ArticleTabFragment extends BaseRxFragment {
 
     }
 
+    /**
+     * 站内跳楼：热点回复的「…… [原帖]」只发事件，不另起帖子页。
+     *
+     * 目标楼层写进 Activity 级 ViewModel，跟切页一起带到目标页；
+     * 目标页在数据真正填完后自己取（[ArticleListFragment#setData] / onResume），
+     * 不靠固定延迟去赌它什么时候建好、什么时候注册好 RxBus。
+     * 立即补发一次 GO_FLOOR 只是给「目标页已经存在」的情况提速，没人接也无妨。
+     */
+    @Override
+    protected void accept(RxEvent rxEvent) {
+        if (rxEvent.what != RxEvent.EVENT_ARTICLE_LOCATE_POST) {
+            return;
+        }
+        if (mRequestParam == null || mViewPager == null || mPagerAdapter == null) {
+            return;
+        }
+        if (rxEvent.obj instanceof Integer && !rxEvent.obj.equals(mRequestParam.tid)) {
+            return;
+        }
+        int lou = Math.max(0, rxEvent.arg);
+        int count = mPagerAdapter.getCount();
+        // 页码按「固定 20 格、删楼不补位」换算，位置一律交给目标页按 lou 现查
+        int page = Math.min(lou / 20, Math.max(0, count - 1));
+        getActivityViewModel().requestLocateFloor(page + 1, lou);
+        mViewPager.setCurrentItem(page, false);
+        RxBus.getInstance().post(new RxEvent(RxEvent.EVENT_ARTICLE_GO_FLOOR, page, lou));
+    }
+
     @Override
     public void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode == ActivityUtils.REQUEST_CODE_TOPIC_POST && resultCode == Activity.RESULT_OK) {
@@ -636,8 +667,12 @@ public class ArticleTabFragment extends BaseRxFragment {
                 mViewPager.setCurrentItem(data.getIntExtra("page", 0));
             } else {
                 int floor = data.getIntExtra("floor", 0);
-                mViewPager.setCurrentItem(floor / 20);
-                RxBus.getInstance().post(new RxEvent(RxEvent.EVENT_ARTICLE_GO_FLOOR, mViewPager.getCurrentItem(), floor % 20));
+                int count = mPagerAdapter == null ? 0 : mPagerAdapter.getCount();
+                int page = count > 0 ? Math.min(floor / 20, count - 1) : 0;
+                // 与热点回复的站内跳楼同一套：目标楼号写进 ViewModel 随页带过去
+                getActivityViewModel().requestLocateFloor(page + 1, floor);
+                mViewPager.setCurrentItem(page);
+                RxBus.getInstance().post(new RxEvent(RxEvent.EVENT_ARTICLE_GO_FLOOR, page, floor));
             }
         } else {
             super.onActivityResult(requestCode, resultCode, data);

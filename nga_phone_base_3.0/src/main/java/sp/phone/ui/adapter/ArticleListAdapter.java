@@ -317,8 +317,17 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
         }
     }
 
-    private static boolean sameContent(ThreadPostInfo a, ThreadPostInfo b,
-                                       boolean ignoreCacheState, boolean ignoreScore) {
+    /**
+     * 两楼渲染结果是否等价（DiffUtil 与 payload 判定共用）。
+     *
+     * **热点回复必须参与比较**：热评是 0 楼的一部分，只在服务端更新、正文不变的场景里
+     * 它照样会变。漏掉它 DiffUtil 会判「内容相同」直接不重绑，指纹再全也没机会被重新评估。
+     *
+     * **图片尺寸表不参与**：尺寸回写是布局数据的补全，不是内容变化；放进来会让每次
+     * 回写都触发整楼重绑，等于把要修的抖动又引回来。
+     */
+    static boolean sameContent(ThreadPostInfo a, ThreadPostInfo b,
+                               boolean ignoreCacheState, boolean ignoreScore) {
         if (a == b) {
             return true;
         }
@@ -333,33 +342,69 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
         }
         if (!ignoreCacheState
                 && (a.remoteDeleted != b.remoteDeleted
-                || !TextUtils.equals(a.previousRawContent, b.previousRawContent)
-                || !TextUtils.equals(a.previousHtml, b.previousHtml))) {
+                || !Objects.equals(a.previousRawContent, b.previousRawContent)
+                || !Objects.equals(a.previousHtml, b.previousHtml))) {
             return false;
         }
-        return TextUtils.equals(a.rawContent, b.rawContent)
-                && TextUtils.equals(a.formatHtml, b.formatHtml)
-                && TextUtils.equals(a.author, b.author)
+        return Objects.equals(a.rawContent, b.rawContent)
+                && Objects.equals(a.formatHtml, b.formatHtml)
+                && Objects.equals(a.author, b.author)
                 && a.authorId == b.authorId
-                && TextUtils.equals(a.subject, b.subject)
-                && TextUtils.equals(a.vote, b.vote)
-                && TextUtils.equals(a.postDate, b.postDate)
-                && TextUtils.equals(a.signature, b.signature)
-                && TextUtils.equals(a.alterInfo, b.alterInfo)
+                && Objects.equals(a.subject, b.subject)
+                && Objects.equals(a.vote, b.vote)
+                && Objects.equals(a.postDate, b.postDate)
+                && Objects.equals(a.signature, b.signature)
+                && Objects.equals(a.alterInfo, b.alterInfo)
                 && a.clientModel == b.clientModel
                 && a.isBlocked == b.isBlocked
                 && a.isAnonymous == b.isAnonymous
                 && a.isMuted == b.isMuted
-                && TextUtils.equals(a.muteTime, b.muteTime)
+                && Objects.equals(a.muteTime, b.muteTime)
                 && a.isNuked == b.isNuked
                 && a.isThreadAuthor == b.isThreadAuthor
-                && TextUtils.equals(a.postCount, b.postCount)
+                && Objects.equals(a.postCount, b.postCount)
                 && Objects.equals(a.reputation, b.reputation)
-                && TextUtils.equals(a.memberGroup, b.memberGroup)
-                && TextUtils.equals(a.avatarUrl, b.avatarUrl)
+                && Objects.equals(a.memberGroup, b.memberGroup)
+                && Objects.equals(a.avatarUrl, b.avatarUrl)
                 && a.imageUrlList.equals(b.imageUrlList)
                 && a.isComment == b.isComment
-                && sameComments(a.comments, b.comments);
+                && sameComments(a.comments, b.comments)
+                // 热评是 0 楼内容的一部分，口径与 contentFingerprint 保持一致
+                && sameHotReplies(a.hotReplies, b.hotReplies);
+    }
+
+    /**
+     * 热点回复只比渲染真正读取的字段，与 [contentFingerprint] 里那段累加口径一致。
+     *
+     * 顺序也要比：服务端按热度重排时，即使集合没变，展示顺序变了也得重画。
+     */
+    private static boolean sameHotReplies(List<ThreadPostInfo> a, List<ThreadPostInfo> b) {
+        if (a == b) {
+            return true;
+        }
+        if (a == null || b == null || a.size() != b.size()) {
+            return false;
+        }
+        for (int i = 0; i < a.size(); i++) {
+            ThreadPostInfo left = a.get(i);
+            ThreadPostInfo right = b.get(i);
+            if (left == null || right == null) {
+                if (left != right) {
+                    return false;
+                }
+                continue;
+            }
+            if (left.pid != right.pid
+                    || left.lou != right.lou
+                    || !Objects.equals(left.rawContent, right.rawContent)
+                    || !Objects.equals(left.author, right.author)
+                    || !Objects.equals(left.avatarUrl, right.avatarUrl)
+                    || !Objects.equals(left.postDate, right.postDate)
+                    || !Objects.equals(left.alterInfo, right.alterInfo)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** 楼中楼只比一层：外层的这些字段已经保证没变，这里只看渲染出来的评论内容 */
@@ -380,9 +425,9 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
                 continue;
             }
             if (left.pid != right.pid
-                    || !TextUtils.equals(left.rawContent, right.rawContent)
-                    || !TextUtils.equals(left.formatHtml, right.formatHtml)
-                    || !TextUtils.equals(left.author, right.author)) {
+                    || !Objects.equals(left.rawContent, right.rawContent)
+                    || !Objects.equals(left.formatHtml, right.formatHtml)
+                    || !Objects.equals(left.author, right.author)) {
                 return false;
             }
         }
@@ -620,8 +665,12 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
     /**
      * 一楼的「内容指纹」：只覆盖原生渲染真正会读取的字段。
      * 指纹一致就说明这一楼的渲染结果不会变，可以复用上一次的解析结果。
+     *
+     * 热点回复必须算进来：它是 0 楼的一部分，服务端改了热评而正文没动时，
+     * 指纹不变就会一直复用旧的 AST。图片尺寸表反过来不能算：它是布局补全，
+     * 一写就变指纹会让整楼反复重解析。
      */
-    private static int contentFingerprint(ThreadPostInfo row) {
+    static int contentFingerprint(ThreadPostInfo row) {
         int h = 17;
         h = 31 * h + hashOf(row.rawContent);
         h = 31 * h + hashOf(row.formatHtml);
@@ -629,6 +678,21 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
         h = 31 * h + hashOf(row.subject);
         h = 31 * h + hashOf(row.vote);
         h = 31 * h + (row.isComment ? 1 : 0);
+        if (row.hotReplies != null) {
+            h = 31 * h + row.hotReplies.size();
+            for (ThreadPostInfo hot : row.hotReplies) {
+                if (hot == null) {
+                    continue;
+                }
+                h = 31 * h + hot.pid;
+                h = 31 * h + hot.lou;
+                h = 31 * h + hashOf(hot.rawContent);
+                h = 31 * h + hashOf(hot.author);
+                h = 31 * h + hashOf(hot.avatarUrl);
+                h = 31 * h + hashOf(hot.postDate);
+                h = 31 * h + hashOf(hot.alterInfo);
+            }
+        }
         if (row.attachInfo != null) {
             for (AttachmentData attachment : row.attachInfo) {
                 h = 31 * h + hashOf(attachment == null ? null : attachment.getAttachUrl());

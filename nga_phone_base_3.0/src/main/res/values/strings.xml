@@ -166,6 +166,7 @@
     <string name="addfid_title_hint">输入版面名称及ID添加版面</string>
     <string name="urlto_title_hint">输入或粘贴URL地址</string>
     <string name="floor_error">无法确定楼层，选择0楼</string>
+    <string name="locate_floor_missing">目标楼层不存在或已被删除</string>
     <string name="unknow_error">客户端发生未知错误</string>
     <string name="copied_to_clipboard">已经复制到剪切板</string>
     <string name="search_dialog_hint">强撸灰飞烟灭</string>
