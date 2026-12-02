@@ -1,8 +1,10 @@
 package gov.anzong.androidnga.db.cache
 
 import com.alibaba.fastjson2.JSON
+import com.alibaba.fastjson2.TypeReference
 import com.client.androidnga.core.data.html.AttachmentData
 import com.client.androidnga.core.data.model.ClientModel
+import com.client.androidnga.core.data.model.ImageDimension
 import com.client.androidnga.core.data.model.ThreadBasicInfo
 import com.client.androidnga.core.data.model.ThreadInfo
 import com.client.androidnga.core.data.model.ThreadPageInfo
@@ -171,6 +173,8 @@ object CacheEntityMapper {
                 isComment = post.isComment,
                 commentsJson = if (post.comments.isEmpty()) null else JSON.toJSONString(post.comments),
                 attachInfoJson = if (post.attachInfo.isEmpty()) null else JSON.toJSONString(post.attachInfo),
+                hotRepliesJson = if (post.hotReplies.isEmpty()) null else JSON.toJSONString(post.hotReplies),
+                imageSizesJson = encodeImageSizes(post.imageSizes),
                 // 比对基准：服务端原文的归一化哈希。渲染后的 HTML 带本地配置，不能当基准。
                 contentHash = ContentNormalizer.hash(post.rawContent),
                 verifiedAt = System.currentTimeMillis()
@@ -181,6 +185,7 @@ object CacheEntityMapper {
     fun toPostInfo(entity: CachePostEntity): ThreadPostInfo {
         val comments = parseList(entity.commentsJson, ThreadPostInfo::class.java).orEmpty()
         val attachInfo = parseList(entity.attachInfoJson, AttachmentData::class.java).orEmpty()
+        val hotReplies = parseList(entity.hotRepliesJson, ThreadPostInfo::class.java).orEmpty()
         val imageUrls = parseList(entity.imageUrlListJson, String::class.java).orEmpty()
         return ThreadPostInfo().apply {
             pid = entity.pid
@@ -214,6 +219,8 @@ object CacheEntityMapper {
             isComment = entity.isComment
             this.comments = comments.toMutableList()
             this.attachInfo = attachInfo
+            this.hotReplies = hotReplies.toMutableList()
+            imageSizes = decodeImageSizes(entity.imageSizesJson)
             remoteDeleted = entity.remoteDeleted
             previousHtml = entity.previousHtml
             previousRawContent = entity.previousRawContent
@@ -245,5 +252,36 @@ object CacheEntityMapper {
             return null
         }
         return runCatching { JSON.parseArray(json, clazz)?.toList() }.getOrNull()
+    }
+
+    /**
+     * 尺寸表落库格式：`{"<原始URL>": "宽,高"}`。
+     *
+     * 不用对象数组是为了让键（URL）直接可读、顺序稳定，方便排查时肉眼比对；
+     * 空表返回 null，让这一列保持「没存过」而不是「存了个空对象」。
+     */
+    internal fun encodeImageSizes(sizes: Map<String, ImageDimension>): String? {
+        if (sizes.isEmpty()) return null
+        val encoded = LinkedHashMap<String, String>(sizes.size)
+        for ((url, dimension) in sizes) {
+            if (url.isEmpty() || !dimension.isValid) continue
+            encoded[url] = dimension.encode()
+        }
+        return if (encoded.isEmpty()) null else JSON.toJSONString(encoded)
+    }
+
+    /** [encodeImageSizes] 的反向：单个键值坏掉只丢那一条，不影响其余尺寸 */
+    internal fun decodeImageSizes(json: String?): MutableMap<String, ImageDimension> {
+        if (json.isNullOrBlank()) return mutableMapOf()
+        val raw = runCatching {
+            JSON.parseObject(json, object : TypeReference<Map<String, String>>() {})
+        }.getOrNull() ?: return mutableMapOf()
+        val result = LinkedHashMap<String, ImageDimension>(raw.size)
+        for ((url, value) in raw) {
+            if (url.isEmpty()) continue
+            val dimension = ImageDimension.decode(value) ?: continue
+            result[url] = dimension
+        }
+        return result
     }
 }

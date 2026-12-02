@@ -56,6 +56,24 @@ data class CachePostEntity(
     val commentsJson: String?,
     /** 附件信息（AttachmentData 列表的 JSON，只有 URL 与域名） */
     val attachInfoJson: String?,
+    /**
+     * 热点回复（ThreadPostInfo 列表的 JSON，只有 0 楼有）。
+     *
+     * 不落这一列的话，网络结果第一次能画出来，切页读缓存就整块消失——
+     * 而这块内容是服务端随 0 楼一起下发的，不会单独再请求一次。
+     */
+    val hotRepliesJson: String? = null,
+    /**
+     * 这一楼正文图的像素尺寸表（JSON：`{"<原始URL>": "宽,高"}`）。
+     *
+     * 存它是为了让「再进帖子」时首帧就能按最终高度排版，不用等 Glide 把 intrinsic 尺寸回来。
+     * 不存的话每次进帖都要重走一遍「先 0 高、加载完再撑开」，含图楼层在滚动中仍然会长高，
+     * 锚点被拉回的现象照旧。
+     *
+     * 键是 `[img]` 里的原始地址（未补域名），解析阶段写的就是这一串，两边必须一致。
+     * 值为空（null）表示这一楼还没有任何已知尺寸，**不是**「尺寸为 0」。
+     */
+    val imageSizesJson: String? = null,
     /** 云端改过这一楼时，改动前正文的 HTML 快照（最新正文仍在 formatHtml） */
     val previousHtml: String? = null,
     /** 改动前的原始 BBCode，仅供排查 */

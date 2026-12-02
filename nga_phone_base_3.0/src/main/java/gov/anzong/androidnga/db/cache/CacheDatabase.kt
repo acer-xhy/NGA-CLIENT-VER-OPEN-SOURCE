@@ -18,13 +18,15 @@ import gov.anzong.androidnga.account.AccountDataScope
  * 3. 阅读进度：页码/页内位置/最远楼层/总楼数直接写在 [CacheTopicEntity] 上，不再单开 progress 库
  */
 @Database(
-    entities = [CacheTopicEntity::class, CachePageEntity::class, CachePostEntity::class],
-    version = 8,
+    entities = [CacheTopicEntity::class, CachePageEntity::class, CachePostEntity::class, TopicHistoryEntity::class],
+    version = 11,
     exportSchema = true
 )
 abstract class CacheDatabase : RoomDatabase() {
 
     abstract fun cacheDao(): CacheDao
+
+    abstract fun topicHistoryDao(): TopicHistoryDao
 
     companion object {
 
@@ -305,6 +307,57 @@ abstract class CacheDatabase : RoomDatabase() {
         }
 
         /**
+         * 8→9：cache_post 加一列热点回复。
+         *
+         * 这块内容是服务端随 0 楼一起下发的，没有单独接口可以再取，所以必须随楼层落库，
+         * 否则「网络加载 → 有」「切页回来读缓存 → 没有」，同一帖前后不一致。
+         *
+         * 纯 ADD COLUMN，不动旧数据；老帖子这一列是 NULL，表现和升级前一样（不显示），
+         * 下次进帖走网络时自然补上。
+         */
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `cache_post` ADD COLUMN `hotRepliesJson` TEXT")
+            }
+        }
+
+        /**
+         * 9→10：新增浏览历史表。
+         *
+         * 浏览历史从 SharedPreferences 搬进这个库：条数不再有 40 条上限，能按账号隔离，
+         * 也能被「缓存管理」统一统计和清理。老的 SP 数据不在这里搬——迁移放在
+         * TopicHistoryManager 首次加载时做，因为迁移要读 SharedPreferences，而 Migration
+         * 只拿得到 SupportSQLiteDatabase，拿不到 Context。
+         *
+         * 纯建表，不动缓存数据；老版本没有这张表，升级后历史列表第一次打开时由管理器灌入。
+         */
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `topic_history` (" +
+                            "`uid` TEXT NOT NULL, `tid` INTEGER NOT NULL, `subject` TEXT, `author` TEXT, " +
+                            "`authorId` INTEGER NOT NULL, `fid` INTEGER NOT NULL, `replies` INTEGER NOT NULL, " +
+                            "`lastPoster` TEXT, `postDate` INTEGER NOT NULL, `board` TEXT, `titleFont` TEXT, " +
+                            "`type` INTEGER NOT NULL, `topicMisc` TEXT, `page` INTEGER NOT NULL, " +
+                            "`visitedAt` INTEGER NOT NULL, PRIMARY KEY(`uid`, `tid`))"
+                )
+            }
+        }
+
+        /**
+         * 10→11：楼层表增加图片尺寸表。
+         *
+         * 纯加列、不动旧数据：老楼层这一列为 NULL，含义是「还不知道尺寸」，
+         * 渲染时照旧等 Glide 把 intrinsic 尺寸回来，之后再加载完成时会自己补写进来。
+         * 不填默认值、更不填 "{}" 或 "0,0"——那会让「没量过」变成「量出来是 0」。
+         */
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `cache_post` ADD COLUMN `imageSizesJson` TEXT")
+            }
+        }
+
+        /**
          * 只看某人已经改成独立页面、完全走网络，不再往这个库写作者发言。
          * 旧版本可能留下 page = 0 的作者缓存槽（正常整帖页从 1 开始），
          * 每次打开库时顺手清掉，避免这些死数据继续占体积。
@@ -328,7 +381,8 @@ abstract class CacheDatabase : RoomDatabase() {
                             DB_NAME
                         ).addMigrations(
                             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
-                            MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8
+                            MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
+                            MIGRATION_9_10, MIGRATION_10_11
                         )
                             .addCallback(CLEANUP_CALLBACK)
                             .build()

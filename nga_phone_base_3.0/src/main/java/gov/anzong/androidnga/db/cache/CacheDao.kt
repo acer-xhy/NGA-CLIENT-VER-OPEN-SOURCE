@@ -297,6 +297,16 @@ interface CacheDao {
     fun markCached(uid: String, tid: Int)
 
     /**
+     * 只覆盖图片尺寸列，不动这一行的其它任何字段。
+     *
+     * 单独开一条 UPDATE 而不是整行 REPLACE：尺寸是渲染过程中陆续补齐的，
+     * 整行写回会把同一时刻正在落库的正文/楼层状态用旧快照盖掉。
+     * 这一楼还没入库时影响 0 行，属于正常情况（等下次落库、下次加载完成再补）。
+     */
+    @Query("UPDATE cache_post SET imageSizesJson = :json WHERE uid = :uid AND tid = :tid AND pid = :pid")
+    fun updateImageSizes(uid: String, tid: Int, pid: Int, json: String?): Int
+
+    /**
      * 阅读进度写库。只更新这几列，不动标题、正文索引等数据；
      * readRows 取较大值，保证服务端删楼时「上次读到的总楼数」不倒退。
      */

@@ -1,0 +1,596 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 11,
+    "identityHash": "4f19ebb8f2316b9963d987823b3edca3",
+    "entities": [
+      {
+        "tableName": "cache_topic",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`uid` TEXT NOT NULL, `tid` INTEGER NOT NULL, `subject` TEXT, `author` TEXT, `authorId` INTEGER NOT NULL, `fid` INTEGER NOT NULL, `replies` INTEGER NOT NULL, `lastPoster` TEXT, `postDate` INTEGER NOT NULL, `board` TEXT, `titleFont` TEXT, `type` INTEGER NOT NULL, `topicMisc` TEXT, `position` INTEGER NOT NULL, `pageCount` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `isCached` INTEGER NOT NULL DEFAULT 0, `readPage` INTEGER NOT NULL DEFAULT 0, `readIndex` INTEGER NOT NULL DEFAULT 0, `readFloor` INTEGER NOT NULL DEFAULT 0, `readRows` INTEGER NOT NULL DEFAULT 0, `readAt` INTEGER NOT NULL DEFAULT 0, `remoteRows` INTEGER NOT NULL DEFAULT 0, `remoteLastModify` INTEGER NOT NULL DEFAULT 0, `remoteLastPost` INTEGER NOT NULL DEFAULT 0, `pageCapacity` INTEGER NOT NULL DEFAULT 0, `lastCheckedAt` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`uid`, `tid`))",
+        "fields": [
+          {
+            "fieldPath": "uid",
+            "columnName": "uid",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tid",
+            "columnName": "tid",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "subject",
+            "columnName": "subject",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "author",
+            "columnName": "author",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "authorId",
+            "columnName": "authorId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fid",
+            "columnName": "fid",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "replies",
+            "columnName": "replies",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastPoster",
+            "columnName": "lastPoster",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "postDate",
+            "columnName": "postDate",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "board",
+            "columnName": "board",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "titleFont",
+            "columnName": "titleFont",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "type",
+            "columnName": "type",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "topicMisc",
+            "columnName": "topicMisc",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "position",
+            "columnName": "position",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pageCount",
+            "columnName": "pageCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isCached",
+            "columnName": "isCached",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "readPage",
+            "columnName": "readPage",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "readIndex",
+            "columnName": "readIndex",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "readFloor",
+            "columnName": "readFloor",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "readRows",
+            "columnName": "readRows",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "readAt",
+            "columnName": "readAt",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "remoteRows",
+            "columnName": "remoteRows",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "remoteLastModify",
+            "columnName": "remoteLastModify",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "remoteLastPost",
+            "columnName": "remoteLastPost",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "pageCapacity",
+            "columnName": "pageCapacity",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "lastCheckedAt",
+            "columnName": "lastCheckedAt",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "uid",
+            "tid"
+          ]
+        }
+      },
+      {
+        "tableName": "cache_page",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`uid` TEXT NOT NULL, `tid` INTEGER NOT NULL, `page` INTEGER NOT NULL, `totalRows` INTEGER NOT NULL, `attachHost` TEXT, `cachedAt` INTEGER NOT NULL, `louStart` INTEGER NOT NULL DEFAULT 0, `louEnd` INTEGER NOT NULL DEFAULT 0, `expectedCount` INTEGER NOT NULL DEFAULT 0, `returnedCount` INTEGER NOT NULL DEFAULT 0, `verifiedAt` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`uid`, `tid`, `page`))",
+        "fields": [
+          {
+            "fieldPath": "uid",
+            "columnName": "uid",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tid",
+            "columnName": "tid",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "page",
+            "columnName": "page",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "totalRows",
+            "columnName": "totalRows",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "attachHost",
+            "columnName": "attachHost",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "cachedAt",
+            "columnName": "cachedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "louStart",
+            "columnName": "louStart",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "louEnd",
+            "columnName": "louEnd",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "expectedCount",
+            "columnName": "expectedCount",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "returnedCount",
+            "columnName": "returnedCount",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "verifiedAt",
+            "columnName": "verifiedAt",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "uid",
+            "tid",
+            "page"
+          ]
+        }
+      },
+      {
+        "tableName": "cache_post",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`uid` TEXT NOT NULL, `pid` INTEGER NOT NULL, `tid` INTEGER NOT NULL, `page` INTEGER NOT NULL, `fid` INTEGER NOT NULL, `author` TEXT, `authorId` INTEGER NOT NULL, `lou` INTEGER NOT NULL, `subject` TEXT, `vote` TEXT, `score` INTEGER NOT NULL, `postDate` TEXT, `signature` TEXT, `alterInfo` TEXT, `formatHtml` TEXT, `rawContent` TEXT, `clientModel` TEXT, `isBlocked` INTEGER NOT NULL, `isAnonymous` INTEGER NOT NULL, `isMuted` INTEGER NOT NULL, `muteTime` TEXT, `isNuked` INTEGER NOT NULL, `isThreadAuthor` INTEGER NOT NULL, `postCount` TEXT, `reputation` REAL, `memberGroup` TEXT, `avatarUrl` TEXT, `imageUrlListJson` TEXT, `isComment` INTEGER NOT NULL, `commentsJson` TEXT, `attachInfoJson` TEXT, `hotRepliesJson` TEXT, `imageSizesJson` TEXT, `previousHtml` TEXT, `previousRawContent` TEXT, `remoteDeleted` INTEGER NOT NULL DEFAULT 0, `contentHash` TEXT, `verifiedAt` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`uid`, `tid`, `pid`))",
+        "fields": [
+          {
+            "fieldPath": "uid",
+            "columnName": "uid",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pid",
+            "columnName": "pid",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tid",
+            "columnName": "tid",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "page",
+            "columnName": "page",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fid",
+            "columnName": "fid",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "author",
+            "columnName": "author",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "authorId",
+            "columnName": "authorId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lou",
+            "columnName": "lou",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "subject",
+            "columnName": "subject",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "vote",
+            "columnName": "vote",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "score",
+            "columnName": "score",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "postDate",
+            "columnName": "postDate",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "signature",
+            "columnName": "signature",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "alterInfo",
+            "columnName": "alterInfo",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "formatHtml",
+            "columnName": "formatHtml",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "rawContent",
+            "columnName": "rawContent",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "clientModel",
+            "columnName": "clientModel",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "isBlocked",
+            "columnName": "isBlocked",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isAnonymous",
+            "columnName": "isAnonymous",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isMuted",
+            "columnName": "isMuted",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "muteTime",
+            "columnName": "muteTime",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "isNuked",
+            "columnName": "isNuked",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isThreadAuthor",
+            "columnName": "isThreadAuthor",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "postCount",
+            "columnName": "postCount",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "reputation",
+            "columnName": "reputation",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "memberGroup",
+            "columnName": "memberGroup",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "avatarUrl",
+            "columnName": "avatarUrl",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "imageUrlListJson",
+            "columnName": "imageUrlListJson",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "isComment",
+            "columnName": "isComment",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "commentsJson",
+            "columnName": "commentsJson",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "attachInfoJson",
+            "columnName": "attachInfoJson",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "hotRepliesJson",
+            "columnName": "hotRepliesJson",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "imageSizesJson",
+            "columnName": "imageSizesJson",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "previousHtml",
+            "columnName": "previousHtml",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "previousRawContent",
+            "columnName": "previousRawContent",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "remoteDeleted",
+            "columnName": "remoteDeleted",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "contentHash",
+            "columnName": "contentHash",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "verifiedAt",
+            "columnName": "verifiedAt",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "uid",
+            "tid",
+            "pid"
+          ]
+        }
+      },
+      {
+        "tableName": "topic_history",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`uid` TEXT NOT NULL, `tid` INTEGER NOT NULL, `subject` TEXT, `author` TEXT, `authorId` INTEGER NOT NULL, `fid` INTEGER NOT NULL, `replies` INTEGER NOT NULL, `lastPoster` TEXT, `postDate` INTEGER NOT NULL, `board` TEXT, `titleFont` TEXT, `type` INTEGER NOT NULL, `topicMisc` TEXT, `page` INTEGER NOT NULL, `visitedAt` INTEGER NOT NULL, PRIMARY KEY(`uid`, `tid`))",
+        "fields": [
+          {
+            "fieldPath": "uid",
+            "columnName": "uid",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tid",
+            "columnName": "tid",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "subject",
+            "columnName": "subject",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "author",
+            "columnName": "author",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "authorId",
+            "columnName": "authorId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fid",
+            "columnName": "fid",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "replies",
+            "columnName": "replies",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastPoster",
+            "columnName": "lastPoster",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "postDate",
+            "columnName": "postDate",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "board",
+            "columnName": "board",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "titleFont",
+            "columnName": "titleFont",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "type",
+            "columnName": "type",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "topicMisc",
+            "columnName": "topicMisc",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "page",
+            "columnName": "page",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "visitedAt",
+            "columnName": "visitedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "uid",
+            "tid"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '4f19ebb8f2316b9963d987823b3edca3')"
+    ]
+  }
+}

@@ -1,6 +1,7 @@
 package gov.anzong.androidnga.db.cache
 
 import com.alibaba.fastjson2.JSON
+import com.client.androidnga.core.data.model.ImageDimension
 
 /**
  * 「只增不减」合并规则。
@@ -111,6 +112,12 @@ object CacheEntityMerger {
             // 楼中楼整体返回，本次为空说明没解析到，保留旧的
             commentsJson = if (new.commentsJson.isNullOrBlank()) old.commentsJson else new.commentsJson,
             attachInfoJson = if (new.attachInfoJson.isNullOrBlank()) old.attachInfoJson else new.attachInfoJson,
+            // 热点回复是服务端随 0 楼下发的，新结果没带就沿用旧的，别把老帖上已有的那块抹掉
+            hotRepliesJson = if (new.hotRepliesJson.isNullOrBlank()) old.hotRepliesJson else new.hotRepliesJson,
+            // 图片尺寸是「陆续量出来的」，两边各知道一部分：取并集，同一张图以新值为准。
+            // 不能用「新的非空就整列替换」——新结果只带解析阶段算出的那几张时，
+            // 会把上次加载完成才补上的外站图尺寸一起抹掉。
+            imageSizesJson = mergeImageSizes(old.imageSizesJson, new.imageSizesJson),
             // 改动前的内容留档，界面在旁边标注「原数据」；没改动就沿用已有的快照。
             // previousRawContent 是新加的、按原文存，换主题也不影响看「以前写了什么」。
             previousHtml = if (staleSnapshot) null else previousHtmlValue,
@@ -150,6 +157,28 @@ object CacheEntityMerger {
         runCatching { JSON.parseArray(oldJson)?.let { merged.addAll(it) } }
         runCatching { JSON.parseArray(newJson)?.let { merged.addAll(it) } }
         return JSON.toJSONString(merged.toList())
+    }
+
+    /**
+     * 图片尺寸表按 URL 取并集，同一张图以 [newJson] 为准。
+     *
+     * 两边的分工是：解析阶段只算得出文件名里带编码的图，外站图要等渲染时加载完成才补上。
+     * 所以新一轮网络结果往往**缺**上次运行时补出来的那几条，整列替换会把它们丢掉，
+     * 下次进帖又得重新等 Glide。
+     *
+     * 值是 `宽,高` 字符串，直接用 [CacheEntityMapper] 的解码做校验：坏掉的那条不参与合并。
+     */
+    private fun mergeImageSizes(oldJson: String?, newJson: String?): String? {
+        if (oldJson.isNullOrBlank()) {
+            return newJson
+        }
+        if (newJson.isNullOrBlank()) {
+            return oldJson
+        }
+        val merged = LinkedHashMap<String, ImageDimension>()
+        merged.putAll(CacheEntityMapper.decodeImageSizes(oldJson))
+        merged.putAll(CacheEntityMapper.decodeImageSizes(newJson))
+        return CacheEntityMapper.encodeImageSizes(merged)
     }
 
     private fun String?.ifBlank(fallback: String?): String? {
