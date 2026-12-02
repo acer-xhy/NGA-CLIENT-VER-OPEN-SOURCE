@@ -22,6 +22,8 @@ data class CacheStorageStats(
     val tableCount: Int,
     val postCacheRows: Long,
     val postCacheBytes: Long,
+    /** 浏览历史条数（所有账号合计），缓存管理里单独一行展示与清理 */
+    val historyRows: Long,
     val glideBytes: Long,
     /** Glide 磁盘缓存里的图片条目数，不含 journal 等索引文件 */
     val glideFileCount: Int,
@@ -122,6 +124,7 @@ object CacheStorageRepository {
 
         val cacheDb = databases.firstOrNull { it.fileName == CACHE_DB_NAME }
         val postTable = cacheDb?.tables?.firstOrNull { it.table == "cache_post" }
+        val historyTable = cacheDb?.tables?.firstOrNull { it.table == "topic_history" }
 
         return CacheStorageStats(
             appCodeBytes = appCodeBytes,
@@ -131,6 +134,7 @@ object CacheStorageRepository {
             tableCount = databases.sumOf { it.tables.size },
             postCacheRows = postTable?.rows ?: 0L,
             postCacheBytes = postTable?.bytes ?: 0L,
+            historyRows = historyTable?.rows ?: 0L,
             glideBytes = sizeOf(glideDir),
             glideFileCount = glideCacheFiles(glideDir).size,
             webViewCacheBytes = webViewCacheBytes,
@@ -160,6 +164,18 @@ object CacheStorageRepository {
             }
         }
         return true
+    }
+
+    /**
+     * 清空浏览历史（topic_history），**所有账号一起清**。
+     *
+     * 缓存管理是设备级清理，和「清理帖子数据」口径一致：不按 uid 过滤。
+     * 只删历史记录，不动帖子缓存、阅读进度、收藏与账号信息。
+     * 浏览历史页里的「删除全部」是另一个入口，只清当前账号，见 TopicHistoryManager。
+     */
+    fun clearTopicHistory(context: Context): Boolean {
+        val database = runCatching { CacheDatabase.getInstance() }.getOrNull() ?: return false
+        return runCatching { database.topicHistoryDao().clearAllHistory() }.isSuccess
     }
 
     /** Glide 磁盘缓存：帖子/回复头像、抽屉/账号/资料头像、版面图标、图片查看器与保存原图。 */

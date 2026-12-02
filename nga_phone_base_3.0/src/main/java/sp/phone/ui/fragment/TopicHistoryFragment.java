@@ -79,16 +79,28 @@ public class TopicHistoryFragment extends BaseFragment implements View.OnClickLi
             @Override
             public void onSwiped(RecyclerView.ViewHolder viewHolder, int direction) {
                 int position = viewHolder.getAdapterPosition();
-                if (position >= 0) {
-                    mTopicHistoryManager.removeTopicHistory(position);
-                    mTopicListAdapter.removeItem(position);
+                if (position < 0 || position >= mTopicListAdapter.getItemCount()) {
+                    return;
                 }
-
+                // 按 tid 删库，位置只用来同步列表；库里同一条可能已经被别处的操作删掉了
+                ThreadPageInfo info = mTopicListAdapter.getItem(position);
+                mTopicHistoryManager.removeTopicHistory(info.getTid());
+                mTopicListAdapter.removeItem(position);
             }
         });
         //将recycleView和ItemTouchHelper绑定
         touchHelper.attachToRecyclerView(mListView);
-        setData(mTopicHistoryManager.getTopicHistoryList());
+        loadHistory();
+    }
+
+    /** 历史存在缓存库里，异步读回来再上屏；不缓存列表快照，每次进来都现读 */
+    private void loadHistory() {
+        mTopicHistoryManager.loadHistory(list -> {
+            if (!isAdded()) {
+                return;
+            }
+            setData(list);
+        });
     }
 
     private void setData(List<ThreadPageInfo> topicLIst) {
@@ -106,8 +118,11 @@ public class TopicHistoryFragment extends BaseFragment implements View.OnClickLi
     public boolean onOptionsItemSelected(MenuItem item) {
         if (item.getItemId() == R.id.menu_delete_all) {
             ConfirmDialog.Companion.showConfirmDialog(getActivity(), "确认删除所有浏览历史吗", () -> {
-                mTopicHistoryManager.removeAllTopicHistory();
-                mTopicListAdapter.clear();
+                mTopicHistoryManager.removeAllTopicHistory(() -> {
+                    if (isAdded()) {
+                        mTopicListAdapter.clear();
+                    }
+                });
             });
             return true;
         } else {

@@ -35,6 +35,8 @@ public class CacheManagementFragment extends BasePreferenceFragment {
 
     private static final String KEY_DATABASE_POST = "cache_database_post";
 
+    private static final String KEY_HISTORY = "cache_history";
+
     private static final String KEY_IMAGE = "cache_image";
 
     private static final String KEY_IMAGE_GALLERY = "cache_image_gallery";
@@ -76,6 +78,14 @@ public class CacheManagementFragment extends BasePreferenceFragment {
         if (postCache != null) {
             postCache.setOnPreferenceClickListener(preference -> {
                 showClearPostDialog();
+                return true;
+            });
+        }
+
+        Preference history = findPreference(KEY_HISTORY);
+        if (history != null) {
+            history.setOnPreferenceClickListener(preference -> {
+                showClearHistoryDialog();
                 return true;
             });
         }
@@ -199,6 +209,15 @@ public class CacheManagementFragment extends BasePreferenceFragment {
         dialogFragment.show(getParentFragmentManager(), "clear_post_cache");
     }
 
+    private void showClearHistoryDialog() {
+        AlertDialogFragment dialogFragment = AlertDialogFragment.create(
+                "清理浏览历史",
+                "将清空本机所有账号的浏览历史记录。帖子的缓存正文、阅读进度、收藏、账号与设置都不受影响；"
+                        + "清理后「浏览历史」列表会变空，收藏夹与缓存管理里的帖子不会消失。");
+        dialogFragment.setPositiveClickListener((dialog, which) -> clearHistory());
+        dialogFragment.show(getParentFragmentManager(), "clear_history");
+    }
+
     private void showClearImageDialog() {
         AlertDialogFragment dialogFragment = AlertDialogFragment.create(
                 "清理图片缓存",
@@ -273,6 +292,7 @@ public class CacheManagementFragment extends BasePreferenceFragment {
         setSummary(KEY_TOTAL, "正在统计应用占用…");
         setSummary(KEY_DATABASE, "正在统计…");
         setSummary(KEY_DATABASE_POST, "正在统计…");
+        setSummary(KEY_HISTORY, "正在统计…");
         setSummary(KEY_IMAGE, "正在统计…");
         setSummary(KEY_IMAGE_GALLERY, "正在统计…");
         setSummary(KEY_IMAGE_LIMIT, "正在读取…");
@@ -297,6 +317,7 @@ public class CacheManagementFragment extends BasePreferenceFragment {
                 + " · 点击查看详情");
         setSummary(KEY_DATABASE_POST, "楼层 " + stats.getPostCacheRows() + " 行 · "
                 + format(stats.getPostCacheBytes()) + " · 点击清理");
+        setSummary(KEY_HISTORY, stats.getHistoryRows() + " 条 · 点击清理");
         setSummary(KEY_IMAGE, format(stats.getImageBytes()) + " · 点击清理");
         setSummary(KEY_IMAGE_GALLERY, "共 " + stats.getGlideFileCount() + " 张 · 点击查看");
         updateImageLimitSummary(stats.getImageBytes());
@@ -355,6 +376,28 @@ public class CacheManagementFragment extends BasePreferenceFragment {
                         ToastUtils.success("帖子数据已清理");
                     } else {
                         ToastUtils.error("帖子数据清理失败，请稍后重试");
+                    }
+                    loadStats();
+                }
+            });
+        });
+    }
+
+    private void clearHistory() {
+        Context context = getContext();
+        if (context == null) {
+            return;
+        }
+        final Context appContext = context.getApplicationContext();
+        ToastUtils.info("正在清理浏览历史…");
+        ThreadUtils.postOnSubThread(() -> {
+            boolean success = CacheStorageRepository.INSTANCE.clearTopicHistory(appContext);
+            ThreadUtils.postOnMainThread(() -> {
+                if (isAdded()) {
+                    if (success) {
+                        ToastUtils.success("浏览历史已清理");
+                    } else {
+                        ToastUtils.error("浏览历史清理失败，请稍后重试");
                     }
                     loadStats();
                 }

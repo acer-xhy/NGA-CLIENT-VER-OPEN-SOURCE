@@ -22,6 +22,12 @@
             android:summary="正在统计…"
             android:title="帖子数据" />
 
+        <Preference
+            android:key="cache_history"
+            android:persistent="false"
+            android:summary="正在统计…"
+            android:title="浏览历史" />
+
     </PreferenceCategory>
 
     <PreferenceCategory android:title="图片缓存">

@@ -35,7 +35,7 @@ object DatabaseUsageRepository {
 
     private const val ACCOUNT_DB = "app_database.db"
 
-    private val CACHE_TABLES = listOf("cache_topic", "cache_page", "cache_post")
+    private val CACHE_TABLES = listOf("cache_topic", "cache_page", "cache_post", "topic_history")
 
     private val ACCOUNT_TABLES = listOf("users")
 
