@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -26,7 +28,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -38,6 +39,9 @@ import com.client.androidnga.core.ast.NgaNode
 import com.justwen.androidnga.ui.compose.widget.GlideAsyncImage
 import gov.anzong.androidnga.gallery.ImageZoomActivity
 import gov.anzong.androidnga.ui.ast.NgaAstStyles.TABLE_BORDER
+import sp.phone.rxjava.RxBus
+import sp.phone.rxjava.RxEvent
+import sp.phone.util.NgaLinkRouter
 
 /**
  * 表格、楼中楼、附件、投票这四个块的布局都在这里。
@@ -211,18 +215,37 @@ internal fun CommentsBlock(comments: List<NgaAstComment>, textStyle: TextStyle) 
 /**
  * 附件，对应 `HtmlAttachmentBuilder`：`<br/><br/>附件<hr/><br/>` +
  * 一张 border 1px #b9986e、文字 #6b2d25 的表。
- * WebView 里图片附件是个「点击显示附件」按钮，原生直接给缩略图，省一步点击。
+ *
+ * 默认折叠，只留一行「显示全部附件（N）」入口，点开才铺出内容。
+ * 早先这里是直接出缩略图、省一步点击，但正文已经内联过同一张图的楼层会上下各来一份，
+ * 和 WebView 的表现对不上（网页版附件区本身就是折叠的），所以改成折叠。
+ * 展开状态归调用方持有（[NgaAstPostView] 按楼层重置），这里只负责画和回报点击。
  */
 @Composable
-internal fun AttachmentBlock(attachments: List<NgaAstAttachment>, textStyle: TextStyle) {
+internal fun AttachmentBlock(
+    attachments: List<NgaAstAttachment>,
+    textStyle: TextStyle,
+    expanded: Boolean,
+    onExpand: () -> Unit,
+) {
     if (attachments.isEmpty()) return
-    val uriHandler = LocalUriHandler.current
-    val context = LocalContext.current
-    // 同一楼的图片附件当作一个画廊，点开可以在附件之间左右翻，和 WebView 点图行为一致
-    val imageUrls = attachments.filter { it.isImage }.map { it.url }.toTypedArray()
     Spacer(Modifier.height(4.dp))
     Text(text = "附件", style = textStyle)
     HorizontalDivider()
+    if (!expanded) {
+        Text(
+            text = "显示全部附件（${attachments.size}）",
+            style = textStyle.copy(color = NgaAstStyles.ATTACH_TEXT),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onExpand() }
+                .padding(vertical = 6.dp),
+        )
+        return
+    }
+    val context = LocalContext.current
+    // 同一楼的图片附件当作一个画廊，点开可以在附件之间左右翻，和 WebView 点图行为一致
+    val imageUrls = attachments.filter { it.isImage }.map { it.url }.toTypedArray()
     Spacer(Modifier.height(4.dp))
     Column(
         modifier = Modifier
@@ -242,6 +265,8 @@ internal fun AttachmentBlock(attachments: List<NgaAstAttachment>, textStyle: Tex
                         }
                         .padding(vertical = 2.dp)
                 ) {
+                    // 附件缩略图的 url 本身就是最终地址（没有「原始形态」这一说），
+                    // sizeKey 用默认的 url 即可，和加载完成后回写用的键是同一个
                     AstRemoteImage(url = attachment.thumbUrl ?: attachment.url)
                 }
             } else {
@@ -250,11 +275,130 @@ internal fun AttachmentBlock(attachments: List<NgaAstAttachment>, textStyle: Tex
                     style = textStyle.copy(color = NgaAstStyles.ATTACH_TEXT),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { runCatching { uriHandler.openUri(attachment.url) } }
+                        .clickable { openNgaLink(context, attachment.url) }
                         .padding(vertical = 2.dp),
                 )
             }
         }
+    }
+}
+
+/**
+ * 用 App 内的图片查看页打开，和 WebView 里点图走的是同一个 Activity
+ * （`ImageZoomActivity`，PhotoView 支持双指缩放、左右翻页）。
+ */
+/**
+ * 热点回复，对应网页版 0 楼正文之后那组气泡。
+ *
+ * 网页版这块先有一行灰色小标题「热点回复」，再是「圆形头像 + 浅色气泡」：
+ * 气泡第一行作者，下面是正文，末尾灰色的「…… [原帖]」指向被挑出来的那一楼。
+ * 标题必须跟网页版一致——没有它，这组气泡和 0 楼正文之间没有界线，
+ * 读者会以为是被引用的楼层内容。网页版标题是灰色、比正文小一号，这里照抄。
+ */
+@Composable
+internal fun HotReplyBlock(
+    replies: List<NgaAstHotReply>,
+    textStyle: TextStyle,
+    currentTid: Int = 0,
+) {
+    if (replies.isEmpty()) return
+    val context = LocalContext.current
+    val dark = NgaAstStyles.isDark()
+    val background = NgaAstStyles.hotReplyBackground(dark)
+    val border = NgaAstStyles.hotReplyBorder(dark)
+    val shape = RoundedCornerShape(8.dp)
+    val nameStyle = textStyle.copy(
+        fontSize = textStyle.fontSize * 0.85f,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.primary,
+    )
+    val tailStyle = textStyle.copy(
+        fontSize = textStyle.fontSize * 0.8f,
+        color = LocalContentColor.current.copy(alpha = 0.55f),
+    )
+    // 网页版这行标题是灰色、比正文小一号，与气泡之间只隔一点点
+    val titleStyle = textStyle.copy(
+        fontSize = textStyle.fontSize * 0.95f,
+        color = LocalContentColor.current.copy(alpha = 0.5f),
+    )
+    Spacer(Modifier.height(6.dp))
+    Text(
+        text = "热点回复",
+        style = titleStyle,
+        modifier = Modifier.padding(top = 2.dp, bottom = 4.dp),
+    )
+    Column(modifier = Modifier.fillMaxWidth()) {
+        replies.forEach { reply ->
+            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                CommentAvatar(
+                    model = reply.avatarUrl ?: "file:///android_asset/default_avatar.png",
+                    contentDescription = reply.author,
+                )
+                Spacer(Modifier.width(6.dp))
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(shape)
+                        .background(background)
+                        .border(NgaAstStyles.HAIRLINE, border, shape)
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    reply.author?.takeIf { it.isNotBlank() }?.let {
+                        Text(text = it, style = nameStyle)
+                    }
+                    RenderNodes(reply.content?.nodes.orEmpty(), textStyle)
+                    // 网页版这里就是一行小灰字，点了回到被引用的那一楼。
+                    // 原来按 read.php?tid=…&pid=… 起新页面，帖子页看到 pid 就只请求那一楼，
+                    // 于是变成「另开一个只有一楼的新帖子」；网页版是原地滚过去。
+                    // 同帖时改发站内跳楼事件，由帖子页切页 + 定位；跨帖才退回 URL 打开。
+                    Text(
+                        text = "…… [原帖]",
+                        style = tailStyle,
+                        modifier = Modifier
+                            .clickable {
+                                if (!locateInThread(reply, currentTid)) {
+                                    openNgaLink(
+                                        context,
+                                        "https://bbs.nga.cn/read.php?tid=${reply.tid}" +
+                                            "&page=${reply.lou / 20 + 1}",
+                                    )
+                                }
+                            }
+                            .padding(top = 2.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 「…… [原帖]」的站内定位。
+ *
+ * 热点回复引用的都是本帖里的楼，所以只有在 tid 与当前帖一致时才算「就地跳」：
+ * 发一个 [RxEvent.EVENT_ARTICLE_LOCATE_POST]，由帖子页按 `lou / 20` 切页，
+ * 再把**真实楼层号**交给目标页按 `row.lou` 查下标定位（不用 `lou % 20`：
+ * 每页固定 20 格、删楼不补位，缺过楼的页里两者对不上）。
+ * tid 对不上（理论上不会发生）就返回 false，调用方按 URL 打开帖子，不会点了没反应。
+ */
+private fun locateInThread(reply: NgaAstHotReply, currentTid: Int): Boolean {
+    if (currentTid <= 0 || reply.tid != currentTid || reply.lou < 0) {
+        return false
+    }
+    RxBus.getInstance().post(RxEvent(RxEvent.EVENT_ARTICLE_LOCATE_POST, reply.lou, reply.tid))
+    return true
+}
+
+/**
+ * 楼层内非内联位置的链接点击。
+ *
+ * 与 [NgaAstRenderer] 里给 RenderAst 装的那个 handler 同口径：先让应用内路由消化
+ * （帖子 / 版块 / 用户 / 看图），消化不了才交给系统。附件、热点回复这些块级组件
+ * 不在 RenderAst 的 CompositionLocalProvider 内，不能依赖 `LocalUriHandler.current`。
+ */
+internal fun openNgaLink(context: Context, url: String) {
+    if (!runCatching { NgaLinkRouter.open(context, url) }.getOrDefault(false)) {
+        NgaLinkRouter.openExternally(context, url)
     }
 }
 
@@ -289,9 +433,9 @@ internal fun VoteBlock(vote: NgaAstVote, textStyle: TextStyle) {
     }
 }
 
-/** 32px 圆头像，对应模板里的 `img.circle` */
+/** 32px 圆头像，对应模板里的 `img.circle`；热点回复也复用这一套 */
 @Composable
-private fun CommentAvatar(model: String?, contentDescription: String?) {
+internal fun CommentAvatar(model: String?, contentDescription: String?) {
     Box(
         modifier = Modifier
             .size(NgaAstStyles.COMMENT_AVATAR_SIZE)

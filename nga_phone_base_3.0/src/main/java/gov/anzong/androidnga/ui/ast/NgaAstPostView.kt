@@ -42,7 +42,8 @@ import sp.phone.theme.ThemeManager
  * 可以直接复用 [NgaAstContent]，不再为每个楼层单独创建 ComposeView。
  *
  * 楼层内的顺序与 WebView 侧 `HtmlConvertFactory` + `HtmlBuilder` 一致：
- * 标题 → 正文 → 楼中楼 → 附件 → 签名 → 投票。
+ * 标题 → 正文 → 楼中楼 → 附件 → 热点回复 → 签名 → 投票。
+ * 热点回复只有 0 楼有，网页版就挂在正文之后。
  */
 class NgaAstPostView @JvmOverloads constructor(
     context: Context,
@@ -89,9 +90,21 @@ class NgaAstPostView @JvmOverloads constructor(
             )
         }
         val post = currentPost
+        // 附件区默认折叠，与 WebView 侧一致：正文里已经内联出图的，不再原样铺一遍。
+        // 用 post 当 key——楼层 View 由 RecyclerView 复用，按内容重置才能保证展开状态不串楼；
+        // 被回收后再滚回来会重新收起，与网页版刷新后的表现一致。
+        var attachExpanded by remember(post) { mutableStateOf(false) }
+        // 图片尺寸回写的落点：这一楼的 tid/pid + 尺寸表（楼层对象里那张表的同一实例）。
+        // post 换了就重建，楼层 View 被 RecyclerView 复用时不至于把尺寸写到上一楼头上。
+        val imageSizeSink = remember(post) {
+            post?.let { AstImageSizeSink(it.tid, it.pid, it.imageSizes) }
+        }
 
         MaterialTheme(colorScheme = scheme) {
-            CompositionLocalProvider(LocalContentColor provides textColor) {
+            CompositionLocalProvider(
+                LocalContentColor provides textColor,
+                LocalImageSizeSink provides imageSizeSink,
+            ) {
                 if (post != null) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         // 对应 WebView 模板的 div.title：只加粗，字号与正文一致
@@ -111,7 +124,13 @@ class NgaAstPostView @JvmOverloads constructor(
                         )
 
                         CommentsBlock(post.comments, contentStyle)
-                        AttachmentBlock(post.attachments, contentStyle)
+                        AttachmentBlock(
+                            attachments = post.attachments,
+                            textStyle = contentStyle,
+                            expanded = attachExpanded,
+                            onExpand = { attachExpanded = true },
+                        )
+                        HotReplyBlock(post.hotReplies, contentStyle, post.tid)
 
                         if (PhoneConfiguration.getInstance().isShowSignature && post.signature != null) {
                             Box(

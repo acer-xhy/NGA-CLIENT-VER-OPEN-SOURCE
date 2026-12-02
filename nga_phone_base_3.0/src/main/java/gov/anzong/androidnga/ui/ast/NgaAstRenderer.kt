@@ -1,8 +1,5 @@
 package gov.anzong.androidnga.ui.ast
 
-import android.graphics.drawable.Drawable
-import android.view.ViewGroup
-import android.widget.ImageView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,6 +8,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -20,16 +18,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,17 +56,17 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import com.bumptech.glide.Glide
-import com.bumptech.glide.request.target.CustomTarget
-import com.bumptech.glide.request.transition.Transition
 import com.client.androidnga.core.ast.MediaKind
 import com.client.androidnga.core.ast.NgaDocument
 import com.client.androidnga.core.ast.NgaNode
+import com.client.androidnga.core.data.model.ImageDimension
 import com.client.androidnga.core.image.NgaImageHost
+import com.client.androidnga.core.image.NgaImageSize
 import com.justwen.androidnga.ui.compose.widget.GlideAsyncImage
 import gov.anzong.androidnga.Utils
+import gov.anzong.androidnga.db.cache.ImageSizeStore
 import gov.anzong.androidnga.db.cache.PerfTrace
 import gov.anzong.androidnga.core.decode.ForumEmoticonDecoder
 import sp.phone.util.NgaLinkRouter
@@ -137,6 +137,8 @@ internal class InlineTextResult(
 data class NgaAstPost(
     val content: NgaDocument,
     val signature: NgaDocument?,
+    /** 所属主题 id，热点回复「…… [原帖]」判断是不是同一帖用 */
+    val tid: Int = 0,
     /** 楼层标题，对应 WebView 模板里的 div.title，只加粗、不放大字号 */
     val subject: String? = null,
     /** 楼中楼，对应 html_comment_template.html 里的评论表 */
@@ -145,6 +147,62 @@ data class NgaAstPost(
     val attachments: List<NgaAstAttachment> = emptyList(),
     /** 投票结果，对应 HtmlVoteBuilder 拼出的那段 */
     val vote: NgaAstVote? = null,
+    /** 热点回复，只有 0 楼有；网页版渲染在正文之后，是一组气泡引用 */
+    val hotReplies: List<NgaAstHotReply> = emptyList(),
+    /**
+     * 楼层 id，图片加载完成后回写尺寸时用它定位缓存行。
+     * 主楼的服务端 pid 恒为 0，所以 0 是合法值、不能当「没有 pid」处理；
+     * 真正的「不是真实帖子」由 [tid] 为 0 表示（样例页面、纯文档预览）。
+     */
+    val pid: Int = 0,
+    /**
+     * 这一楼的图片尺寸表，**是 [com.client.androidnga.core.data.model.ThreadPostInfo.imageSizes]
+     * 的同一个实例**，不是拷贝：图片加载完成后往这里写，等于同时写进了内存楼层对象，
+     * 下次落库 / 再进帖子都能直接用上，不用再等 Glide。
+     */
+    val imageSizes: MutableMap<String, ImageDimension> = mutableMapOf(),
+)
+
+/**
+ * 一个楼层里「图片尺寸往哪写」的上下文，由 [NgaAstPostView] 在画这一楼时通过
+ * [LocalImageSizeSink] 下发，[AstRemoteImage] 加载完成后往上写。
+ *
+ * 为什么要走 CompositionLocal 而不是一路传参：图片可能出现在正文、楼中楼、热点回复、
+ * 附件缩略图四个位置，逐个加参数会把每个渲染函数都撑开一层；而这四个位置需要的
+ * 都是同一份「这一楼的尺寸表 + 这一楼是谁」。
+ *
+ * [tid]/[pid] 用来定位缓存行，[sizes] 是楼层对象里那张表的同一实例。
+ */
+internal class AstImageSizeSink(
+    val tid: Int,
+    val pid: Int,
+    val sizes: MutableMap<String, ImageDimension>,
+)
+
+internal val LocalImageSizeSink = compositionLocalOf<AstImageSizeSink?> { null }
+
+/**
+ * 一条热点回复。
+ *
+ * 网页版是「圆头像 + 气泡」：气泡里第一行是作者，下面是正文，末尾灰色的「…… [原帖]」。
+ * 这里只留渲染需要的字段，正文已经解析成 AST，图片、表情、引用都能照常画。
+ */
+data class NgaAstHotReply(
+    /** 所属主题 id，「…… [原帖]」要拿它拼 tid+pid，只带 pid 的链接进不了帖子页 */
+    val tid: Int,
+    val pid: Int,
+    /**
+     * 楼层号（0 楼是楼主）。网页版点「…… [原帖]」是滚到这一楼。
+     *
+     * 原生把**真实楼层号**交给帖子页：页号按 `lou / 20` 换算（每页固定 20 格、删楼不补位），
+     * 页内位置由目标页按 `row.lou` 查实际下标，不再用 `lou % 20` 当下标——
+     * 哪一页缺过楼，两者就对不上。目标楼不存在时提示一次、不移动。
+     */
+    val lou: Int = 0,
+    val author: String?,
+    val avatarUrl: String?,
+    val postTime: String?,
+    val content: NgaDocument?,
 )
 
 /** 楼中楼的一条：头像 + 加粗作者(时间) + 正文 */
@@ -423,8 +481,9 @@ private val LocalTextAlign = compositionLocalOf<TextAlign?> { null }
 /**
  * `img { max-width: 100% }`：按原始比例显示，小图不放大，大图缩到父宽。
  *
- * 用 `adjustViewBounds` 让 ImageView 自己按 bitmap 比例算高度；
- * `maxWidth` 取父容器的实际像素宽，这样宽图会缩小、窄图保持原尺寸。
+ * 注意宽度的单位口径：网页里图片的像素宽就是 CSS px，而 1 CSS px 在这里等于 1dp，
+ * 所以直接把 bitmap 的 px 数值当 dp 用，不能再去和屏幕 density 做除法。
+ * `maxWidth` 取父容器的实际宽（dp），宽图缩到父宽、窄图保持原尺寸。
  */
 @Composable
 private fun AstImage(node: NgaNode.Image) {
@@ -432,55 +491,221 @@ private fun AstImage(node: NgaNode.Image) {
     val context = LocalContext.current
     // 和 WebView 里点图一致：进 App 内的 ImageZoomActivity 看大图
     Box(modifier = Modifier.clickable { openInAppGallery(context, arrayOf(url), url) }) {
-        AstRemoteImage(url = url)
+        // node.width/height 优先：解析阶段已经从 `[img width=.. height=..]` 或附件文件名的
+        // 36 进制编码里定好了；尺寸表的键用**原始 URL**（补域名之前的形态），
+        // 解析层写进去的就是这一串，两边必须对得上。
+        AstRemoteImage(
+            url = url,
+            sizeKey = node.url,
+            naturalWidth = node.width,
+            naturalHeight = node.height,
+        )
     }
 }
 
 /**
  * 远程图片按原始比例内联显示，宽度不超过可用宽度。
  *
- * 正文图片和附件缩略图共用这一套：先 Glide 取回 intrinsic 尺寸再交给 Compose 算宽高，
+ * 正文图片和附件缩略图共用这一套：先拿到尺寸再交给 Compose 算宽高，
  * 不要丢给 ImageView 自己 adjustViewBounds，那样在 AndroidView 里会多出空白。
+ *
+ * 尺寸来源按优先级取：
+ * 1. `[img width=.. height=..]` 声明的、或解析阶段从附件文件名编码算出的（[AstImage] 直接传进来）；
+ * 2. 所在楼层的尺寸表 [LocalImageSizeSink]（加载完成时回写的 intrinsic，主要补外站图）；
+ * 3. 现场从文件名算（兜底，正常走不到，因为第 1 条已经在解析阶段填过了）；
+ * 4. 显示请求自己返回的 intrinsic（[GlideAsyncImage] 的 `onResourceReady`）。
+ *
+ * 1–3 命中时高度在进入布局之前就定了，item 首帧即最终高度，滚动中不会因为图片到达
+ * 而长大——这正是「跳楼后往上滑被弹回原楼层」的诱因，详见 [NgaImageSize] 的说明。
+ *
+ * 1–3 全拿不到时**不再整块不渲染**：那样 item 高度会从 0 涨到真实高度，同样把阅读位置
+ * 顶跑。改成有界占位（4:3、最高 320dp 的灰底 + 转圈），图片到达后按实测宽高比校正一次，
+ * 顺手把 intrinsic 写回楼层表；失败则保留占位框并给一次点击重试。
+ *
+ * 测量回调与 sink 都经 [rememberUpdatedState] 读最新值：列表复用会让同一个组合实例
+ * 换成另一楼的数据，写回的必须**当前**这一楼，不能是首次组合时那一楼。
+ *
+ * @param sizeKey 尺寸表里用的键，默认就是 [url]；正文图要传**补域名之前的原始 URL**，
+ *                解析层写表用的就是那串，两边不一致会永远读不到。
  */
 @Composable
-internal fun AstRemoteImage(url: String) {
-    val context = LocalContext.current
-    var intrinsic by remember(url) { mutableStateOf<Pair<Int, Int>?>(null) }
-
-    DisposableEffect(url) {
-        val target = object : CustomTarget<Drawable>() {
-            override fun onResourceReady(resource: Drawable, transition: Transition<in Drawable>?) {
-                val w = resource.intrinsicWidth
-                val h = resource.intrinsicHeight
-                if (w > 0 && h > 0) intrinsic = w to h
-            }
-
-            // 图片取不回来时这里什么都不做，整块直接不渲染，屏幕上只剩附件外框。
-            // 「附件/正文图空白」这类问题只能靠这条日志区分「URL 错了」和「加载失败」。
-            override fun onLoadFailed(errorDrawable: Drawable?) {
-                PerfTrace.mark("img.fail", 0, 0, url.take(120))
-            }
-
-            override fun onLoadCleared(placeholder: Drawable?) = Unit
+internal fun AstRemoteImage(
+    url: String,
+    sizeKey: String? = null,
+    naturalWidth: Int? = null,
+    naturalHeight: Int? = null,
+) {
+    val sink = LocalImageSizeSink.current
+    val key = sizeKey ?: url
+    val stored = sink?.sizes?.get(key)
+    val knownSize = remember(url, key, naturalWidth, naturalHeight, stored) {
+        val declaredWidth = naturalWidth ?: 0
+        val declaredHeight = naturalHeight ?: 0
+        when {
+            declaredWidth > 0 && declaredHeight > 0 -> declaredWidth to declaredHeight
+            stored != null && stored.isValid -> stored.width to stored.height
+            else -> NgaImageSize.fromUrl(url)?.let { it[0] to it[1] }
         }
-        Glide.with(context).asDrawable().load(url).into(target)
-        onDispose { Glide.with(context.applicationContext).clear(target) }
+    }
+    // 本次组合里测出来的尺寸，只用来给当前这一块排版；跨组合、跨会话靠楼层表
+    var measured by remember(url) { mutableStateOf<Pair<Int, Int>?>(null) }
+    var failed by remember(url) { mutableStateOf(false) }
+    var retry by remember(url) { mutableIntStateOf(0) }
+
+    // 回调可能晚于一次数据替换，必须读「现在」的 sink / key
+    val latestSink by rememberUpdatedState(sink)
+    val latestKey by rememberUpdatedState(key)
+
+    val onReady: (Int, Int) -> Unit = { width, height ->
+        if (width > 0 && height > 0) {
+            measured = width to height
+            recordLoadedSize(latestSink, latestKey, width, height)
+        }
+    }
+    // 已知尺寸的图失败时高度已经定了，不用再提示重试；只有占位阶段才切失败态
+    val onFailed: () -> Unit = {
+        PerfTrace.mark("img.fail", 0, 0, url.take(120))
+        if (measured == null && knownSize == null) {
+            failed = true
+        }
     }
 
-    val size = intrinsic ?: return
+    val size = knownSize ?: measured
+    if (size == null) {
+        UnknownSizeImagePlaceholder(
+            url = url,
+            failed = failed,
+            retry = retry,
+            onResourceReady = onReady,
+            onLoadFailed = onFailed,
+            onRetry = {
+                failed = false
+                retry += 1
+            },
+        )
+        return
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val density = LocalDensity.current
         val maxWidthDp = with(density) { constraints.maxWidth.toDp() }
-        val naturalWidthDp = with(density) { size.first.toDp() }
-        val widthDp = if (naturalWidthDp < maxWidthDp) naturalWidthDp else maxWidthDp
+        // 图片自身的 px 在这一层就当 CSS px 用，不再除 density：
+        // WebView 的 `img { max-width: 100% }` 比的是 CSS px，而 1 CSS px 对应 1dp。
+        // 以前按 size.first.toDp() 换算，800px 的图被算成 291dp，同一个帖子里
+        // 内置浏览器铺满整行、原生却只占三分之二，右边留一大片空白。
+        val naturalWidthDp = size.first.dp
+        // 有声明/表内尺寸的图维持「小图不放大」；只能靠测量拿到的未知图按可用宽度排——
+        // Glide 的 intrinsicWidth 是按请求尺寸降采样后的值，只会偏小，拿它排版会让图缩一截
+        val widthDp = if (knownSize != null && naturalWidthDp < maxWidthDp) naturalWidthDp else maxWidthDp
         val heightDp = widthDp * (size.second.toFloat() / size.first)
         GlideAsyncImage(
             model = url,
             contentDescription = null,
             modifier = Modifier.width(widthDp).height(heightDp),
             contentScale = ContentScale.Fit,
+            requestSizeKey = AstImageRequestSizeKey(
+                width = widthDp.value.roundToInt(),
+                height = heightDp.value.roundToInt(),
+                placeholder = false,
+                retry = retry,
+            ),
+            onResourceReady = onReady,
+            onLoadFailed = onFailed,
         )
     }
+}
+
+/** 未知尺寸图的占位高度上限：约两行半正文，够提示又不至于把一屏占满 */
+private val UNKNOWN_IMAGE_PLACEHOLDER_MAX_HEIGHT = 320.dp
+
+/** 占位框宽高比，4:3 落在正文竖图与横图的中间，测得真实比例后再校正 */
+private const val UNKNOWN_IMAGE_PLACEHOLDER_ASPECT = 4f / 3f
+
+/**
+ * 尺寸未知时的有界占位：灰底 + 转圈，加载失败变成「点击重试」。
+ *
+ * 存在的意义是给 item 一个**固定**的初始高度。拿不到尺寸就 `return` 零高度的话，
+ * 图片到达那一刻 item 才长高，跳转后的阅读位置会被顶跑。
+ */
+@Composable
+private fun UnknownSizeImagePlaceholder(
+    url: String,
+    failed: Boolean,
+    retry: Int,
+    onResourceReady: (Int, Int) -> Unit,
+    onLoadFailed: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val density = LocalDensity.current
+        val maxWidthDp = with(density) { constraints.maxWidth.toDp() }
+        val placeholderHeight = min(
+            maxWidthDp / UNKNOWN_IMAGE_PLACEHOLDER_ASPECT,
+            UNKNOWN_IMAGE_PLACEHOLDER_MAX_HEIGHT,
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(placeholderHeight)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .then(if (failed) Modifier.clickable { onRetry() } else Modifier),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (failed) {
+                Text(
+                    text = "图片加载失败，点击重试",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                GlideAsyncImage(
+                    model = url,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit,
+                    requestSizeKey = AstImageRequestSizeKey(
+                        width = maxWidthDp.value.roundToInt(),
+                        height = placeholderHeight.value.roundToInt(),
+                        placeholder = true,
+                        retry = retry,
+                    ),
+                    onResourceReady = onResourceReady,
+                    onLoadFailed = onLoadFailed,
+                )
+                CircularProgressIndicator(
+                    modifier = Modifier.size(24.dp),
+                    strokeWidth = 2.dp,
+                )
+            }
+        }
+    }
+}
+
+/** 显示请求的尺寸键：占位与最终尺寸是两次不同的解码，必须让 Glide 重发 */
+private data class AstImageRequestSizeKey(
+    val width: Int,
+    val height: Int,
+    val placeholder: Boolean,
+    val retry: Int,
+)
+
+/**
+ * 图片加载完成后把 intrinsic 尺寸回写进楼层对象，并异步落库。
+ *
+ * 只在「这一楼还没有这张图的尺寸」时写：
+ * - 解析阶段已经从文件名编码算出比例的图，**不能被 intrinsic 覆盖**。Glide 可能按采样率
+ *   返回缩小过的尺寸，拿它覆盖会让已经排好版的高度变一次，等于把要修的现象又引回来。
+ * - 已有值也不敢用 0 覆盖：0 高会让这张图在布局里彻底消失。
+ *
+ * 写的是 [AstImageSizeSink.sizes] 这个**共享实例**，所以写进去就等于写进了
+ * `ThreadPostInfo.imageSizes`，下次落库、下次进帖子直接可用。
+ */
+private fun recordLoadedSize(sink: AstImageSizeSink?, key: String, width: Int, height: Int) {
+    if (sink == null || key.isEmpty() || width <= 0 || height <= 0) return
+    val existing = sink.sizes[key]
+    if (existing != null && existing.isValid) return
+    sink.sizes[key] = ImageDimension(width, height)
+    ImageSizeStore.record(sink.tid, sink.pid, sink.sizes)
 }
 
 /**

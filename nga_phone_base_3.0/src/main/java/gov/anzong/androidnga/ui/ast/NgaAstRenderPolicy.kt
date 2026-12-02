@@ -74,11 +74,43 @@ object NgaAstRenderPolicy {
         return NgaAstPost(
             content = content,
             signature = signature,
+            tid = row.tid,
             subject = row.subject?.takeIf { it.isNotBlank() },
             comments = comments,
             attachments = buildAttachments(row.attachInfo),
             vote = buildVote(row.vote),
+            hotReplies = buildHotReplies(row),
+            pid = row.pid,
+            // 直接传引用，不是拷贝：图片加载完成后渲染层往这张表里写，
+            // 等于同时写回了内存楼层对象，下次落库 / 再进帖子都能直接用上。
+            imageSizes = row.imageSizes,
         )
+    }
+
+    /**
+     * 热点回复（只有 0 楼有）。
+     *
+     * 它是网页版正文后的一个附加区块，不参与「整楼能不能原生渲染」的判定：
+     * 某一条解析不了（含未支持的标签）就丢掉这一条，其余照画，整楼不回退 WebView。
+     */
+    private fun buildHotReplies(row: ThreadPostInfo): List<NgaAstHotReply> {
+        if (row.hotReplies.isEmpty()) return emptyList()
+        return row.hotReplies.mapNotNull { reply ->
+            val body = reply.rawContent
+                ?.takeIf { it.isNotBlank() }
+                ?.let { NgaAstParser.parse(it) }
+                ?: return@mapNotNull null
+            if (!supports(body)) return@mapNotNull null
+            NgaAstHotReply(
+                tid = reply.tid.takeIf { it > 0 } ?: row.tid,
+                pid = reply.pid,
+                lou = reply.lou,
+                author = reply.author,
+                avatarUrl = reply.avatarUrl,
+                postTime = reply.postDate,
+                content = body,
+            )
+        }
     }
 
     @JvmStatic

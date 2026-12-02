@@ -60,6 +60,23 @@ internal object NgaAstStyles {
     val ATTACH_BORDER = Color(0xFFB9986E)
     val ATTACH_TEXT = Color(0xFF6B2D25)
 
+    /**
+     * 热点回复气泡。
+     *
+     * 这块样式不在我们的 css 里，是 NGA 网页版自己的：浅米色底 + 1px 描边 + 圆角，
+     * 色值按网页版实际渲染取值，夜间模式给一组同明度关系的深色。
+     */
+    val HOT_REPLY_BG_LIGHT = Color(0xFFFAF1DC)
+    val HOT_REPLY_BG_DARK = Color(0xFF2B2A27)
+    val HOT_REPLY_BORDER_LIGHT = Color(0xFFE2CBA4)
+    val HOT_REPLY_BORDER_DARK = Color(0xFF4A4438)
+
+    fun hotReplyBackground(dark: Boolean): Color =
+        if (dark) HOT_REPLY_BG_DARK else HOT_REPLY_BG_LIGHT
+
+    fun hotReplyBorder(dark: Boolean): Color =
+        if (dark) HOT_REPLY_BORDER_DARK else HOT_REPLY_BORDER_LIGHT
+
     /** body { word-break: break-all } 对应到 Compose 就是按字符断行 */
     // Hyphens 未设置，断行交给 Compose 默认行为
 
