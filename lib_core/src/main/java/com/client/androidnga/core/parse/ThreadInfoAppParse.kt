@@ -7,6 +7,7 @@ import com.client.androidnga.core.data.model.ThreadBasicInfo
 import com.client.androidnga.core.data.model.ThreadInfo
 import com.client.androidnga.core.data.model.ThreadPageInfo
 import com.client.androidnga.core.data.model.ThreadPostInfo
+import com.client.androidnga.core.image.NgaImageSize
 import gov.anzong.androidnga.core.HtmlConvertFactory
 import gov.anzong.androidnga.core.IHtmlConfigService
 
@@ -68,10 +69,18 @@ class ThreadInfoAppParse {
             }
             parseUserInfo(postInfo, result, iHtmlConfigService)
             postInfo.isThreadAuthor = postInfo.authorId == threadBean.tauthorid
+            // 热点回复：与 JSON 直出通道保持同一口径，只认 0 楼带下来的那批。
+            // 缺用户资料的单条跳过，不能因为它把整楼拖回 WebView。
+            result.hotreply?.takeIf { it.isNotEmpty() }?.let { hot ->
+                postInfo.hotReplies.addAll(parseHotReplies(hot, basicInfo, iHtmlConfigService))
+            }
             if (iHtmlConfigService != null) {
                 postInfo.formatHtml =
                     HtmlConvertFactory.convert(postInfo, basicInfo, iHtmlConfigService)
             }
+            // 与 HTML 通道同一口径：尺寸在解析层定死，随楼层进内存、进缓存；
+            // 热评渲染在 0 楼 sink 下，它的编码尺寸由 collectForPost 并进宿主楼层
+            postInfo.imageSizes = NgaImageSize.collectForPost(postInfo)
 
             postInfoList.add(postInfo)
         }
@@ -143,6 +152,43 @@ class ThreadInfoAppParse {
             attachHost = ThreadInfoParse.parseAttachHost(threadBean.attachPrefix)
         }
         return basicInfo
+    }
+
+    /**
+     * 热点回复的兼容模式解析。
+     *
+     * 结构与普通楼层一致，逐条兜异常：某一条缺用户资料只丢这一条，
+     * 不能让整楼因为一个「附加区块」降级回 WebView。
+     */
+    private fun parseHotReplies(
+        hotMap: Map<String, ThreadAppBean.Result>,
+        basicInfo: ThreadBasicInfo?,
+        config: IHtmlConfigService?,
+    ): List<ThreadPostInfo> {
+        val rows = (0 until hotMap.size).mapNotNull { hotMap[it.toString()] }
+        val result = mutableListOf<ThreadPostInfo>()
+        rows.forEach { row ->
+            val postInfo = runCatching {
+                val info = ThreadPostInfo().apply {
+                    pid = row.pid
+                    tid = row.tid
+                    fid = row.fid
+                    lou = row.lou
+                    alterInfo = row.alterinfo
+                    vote = row.vote
+                    score = row.vote_good
+                    postDate = row.postdate
+                    rawContent = row.content.ifEmpty { row.subject }
+                    subject = row.subject
+                    clientModel = ThreadParseUtils.parseClientModel(row.from_client)
+                    attachInfo = parseAttachInfo(row, basicInfo)
+                }
+                parseUserInfo(info, row, config)
+                info
+            }.getOrNull() ?: return@forEach
+            result.add(postInfo)
+        }
+        return result
     }
 }
 

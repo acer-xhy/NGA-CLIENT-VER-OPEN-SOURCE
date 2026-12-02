@@ -31,8 +31,12 @@ class ThreadInfo : JavaBean {
     var returnedRows: Int = 0
 
     /**
-     * 服务端这一页的容量（__R__ROWS_PAGE，实测恒为 20）。
-     * 不要再拿客户端常量 20 当页大小：账号设置可变，末页也不满。
+     * 服务端这一页的楼层格容量（`__R__ROWS_PAGE`），实测恒为 20。
+     *
+     * 这个值决定分页换算：整帖按 lou 切成 `[page*20, page*20+20)` 的区间，
+     * **删楼不补位**——某楼被删掉后，它那一格就空着，后面的楼不会往前顶。
+     * 所以「页内下标」和「lou」不是一回事，定位一律用 lou 现查列表下标。
+     * 账号设置不改变页容量，不要把 20 当成可配置项。
      */
     @JvmField
     var pageCapacity: Int = 0
@@ -201,6 +205,32 @@ class ThreadPostInfo : JavaBean {
 
     @JvmField
     var comments = mutableListOf<ThreadPostInfo>()
+
+    /**
+     * 热点回复。
+     *
+     * 只对楼主帖（0 楼）有值，来自这一楼 JSON 里的 `hotreply`：服务端挑出的高赞回复，
+     * 结构与普通楼层一致。网页版渲染在 0 楼正文之后（气泡引用 + 「[原帖]」），原生早期漏了这一块。
+     */
+    @JvmField
+    var hotReplies: MutableList<ThreadPostInfo> = mutableListOf()
+
+    /**
+     * 这一楼正文图的像素尺寸表，键是**未经域名补全的原始 URL**（就是 `[img]` 里那一串）。
+     *
+     * 存的是「提前算好的高度」而不是图片本身：正文图片只存地址、不落二进制，
+     * 缓存体积因此只跟文字量有关。有了它，正文首帧就能按最终尺寸排版，
+     * 不用等 Glide 把 intrinsic 尺寸回来才占高度。
+     *
+     * 两个写入点，都遵守「拿不到就不写、已有值不覆盖」：
+     * 1. 解析阶段（[com.client.androidnga.core.parse.ThreadInfoParse]）从附件文件名编码里取；
+     * 2. 渲染阶段图片加载完成后回写 intrinsic（补外站图这类没有编码的），再异步落库。
+     *
+     * 键必须用原始 URL：[com.client.androidnga.core.image.NgaImageSize] 只能从文件名算尺寸，
+     * 而补域名发生在渲染层，那时已经拿不到「原始」形态了。
+     */
+    @JvmField
+    var imageSizes: MutableMap<String, ImageDimension> = mutableMapOf()
 
     /**
      * 附件信息

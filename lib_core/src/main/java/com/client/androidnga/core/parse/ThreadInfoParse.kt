@@ -12,6 +12,7 @@ import com.client.androidnga.core.data.model.ThreadInfo
 import com.client.androidnga.core.data.model.ThreadPageInfo
 import com.client.androidnga.core.data.model.ThreadPostInfo
 import com.client.androidnga.core.image.NgaImageHost
+import com.client.androidnga.core.image.NgaImageSize
 import com.client.androidnga.core.quote.QuoteRestorer
 import gov.anzong.androidnga.core.HtmlConvertFactory
 import gov.anzong.androidnga.core.IHtmlConfigService
@@ -172,7 +173,16 @@ class ThreadInfoParse() {
             if (row.comment.isNotEmpty()) {
                 postInfo.comments.addAll(parseCommentInfo(row, basicInfo, unresolved))
             }
+            // 热点回复只挂在 0 楼。它不是这一页的楼层，不能混进 postInfoList，
+            // 否则分页、楼号、删除对账全都会把它当成真实楼层。
+            row.hotreply?.takeIf { it.isNotEmpty() }?.let { hot ->
+                postInfo.hotReplies.addAll(parseHotReplies(hot, basicInfo, unresolved))
+            }
             postInfo.isBlocked = parseConfig?.isBlocked(authorId.toString()) ?: false
+            // 图片尺寸在解析这一层就固定下来，跟着楼层一起进内存、进缓存库；
+            // 算不出来的不写，留给渲染层加载完成后回写（见 NgaImageSize.collect）
+            // 热点回复渲染在 0 楼的 sink 下，它的编码尺寸由 collectForPost 并进这一楼
+            postInfo.imageSizes = NgaImageSize.collectForPost(postInfo)
             // 附件必须先于渲染赋值：HtmlConvertFactory 是拿 row.attachInfo 拼「附件」区块的，
             // 顺序反了就渲染出一份没有附件的 HTML，再写进缓存，之后每次读缓存都缺图。
             postInfo.attachInfo = parsePostAttachInfo(row, basicInfo)
@@ -227,6 +237,48 @@ class ThreadInfoParse() {
         val comments =
             parsePostInfoList(postBean.comment, basicInfo, postBean.comment.size, unresolved)
         return comments
+    }
+
+    /**
+     * 解析 0 楼附带的热点回复。
+     *
+     * 结构跟普通楼层一样，作者信息同样在 `__U` 里，所以走同一套 [parseThreadPostInfo]。
+     * 但这里是「锦上添花」的区块：某一条缺用户资料、或者引用还原失败，都只丢这一条，
+     * 不能让整楼跟着回退或者崩掉，因此逐条兜住异常。
+     */
+    internal fun parseHotReplies(
+        hotMap: Map<String, ThreadPostBean>,
+        basicInfo: ThreadBasicInfo?,
+        unresolved: MutableMap<Int, Int>?,
+    ): List<ThreadPostInfo> {
+        val rows = (0 until hotMap.size).mapNotNull { hotMap[it.toString()] }
+        // 先整批登记正文，热点回复之间互相引用时才有东西可还原
+        rows.forEach { row ->
+            QuoteRestorer.remember(
+                row.pid,
+                row.lou,
+                if (row.content.isNullOrEmpty()) row.subject else row.content
+            )
+        }
+        val result = mutableListOf<ThreadPostInfo>()
+        rows.forEach { row ->
+            val postInfo = runCatching {
+                parseThreadPostInfo(row, getUserBean(row.authorid.toString())).apply {
+                    rawContent = QuoteRestorer.restore(rawContent, unresolved)
+                    // 尺寸不在这里填：热评渲染在宿主楼层的 sink 下，由调用方把这份正文的
+                    // 编码尺寸并进 0 楼的表（见 parsePostInfoList）
+                    attachInfo = parsePostAttachInfo(row, basicInfo)
+                    // 没有渲染配置就别生成 HTML：这块区域只给原生渲染用，
+                    // 而且 HtmlConvertFactory 初始化要读 assets，纯 JVM 环境下会失败。
+                    if (parseConfig != null) {
+                        formatHtml = HtmlConvertFactory.convert(this, basicInfo, parseConfig)
+                    }
+                    isBlocked = parseConfig?.isBlocked(row.authorid.toString()) ?: false
+                }
+            }.getOrNull() ?: return@forEach
+            result.add(postInfo)
+        }
+        return result
     }
 
     private fun parsePageInfo(pageBean: ThreadPageBean?): ThreadPageInfo? {

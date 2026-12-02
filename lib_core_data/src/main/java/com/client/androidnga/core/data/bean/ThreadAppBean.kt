@@ -138,6 +138,9 @@ data class ThreadAppBean(
         var vote_bad: Int = 0,
         @JvmField
         var vote_good: Int = 0,
+        /** 楼主帖附带的热点回复（app_api 若下发则与 JSON 直出的 `hotreply` 同构） */
+        @JvmField
+        var hotreply: Map<String, Result>? = null,
     ) : JavaBean
 }
 

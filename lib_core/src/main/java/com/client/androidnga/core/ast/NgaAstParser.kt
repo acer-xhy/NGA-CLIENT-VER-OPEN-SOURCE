@@ -1,5 +1,7 @@
 package com.client.androidnga.core.ast
 
+import com.client.androidnga.core.image.NgaImageSize
+
 /**
  * 把 NGA BBCode 解析成 [NgaNode] 树。
  *
@@ -176,10 +178,16 @@ object NgaAstParser {
         if (frame.tag == "img") {
             val url = extractText(frame.children).trim()
             if (isLikelyUrl(url)) {
+                val declaredWidth = intOrNull(frame.attributes["width"] ?: frame.flags.firstOrNull { it.startsWith("width=") })
+                val declaredHeight = intOrNull(frame.attributes["height"] ?: frame.flags.firstOrNull { it.startsWith("height=") })
+                // 标签上没写全宽高时，从附件文件名里编码的数字补上（见 [NgaImageSize]）。
+                // 这一步把尺寸固定在「解析」阶段，渲染层首帧就能按最终高度排版，
+                // 不用等 Glide 把 intrinsic 尺寸回来——那正是滚动中 item 长高、锚点被拉回去的根源。
+                val encoded = if (declaredWidth != null && declaredHeight != null) null else NgaImageSize.fromUrl(url)
                 return NgaNode.Image(
                     url = url,
-                    width = intOrNull(frame.attributes["width"] ?: frame.flags.firstOrNull { it.startsWith("width=") }),
-                    height = intOrNull(frame.attributes["height"] ?: frame.flags.firstOrNull { it.startsWith("height=") })
+                    width = declaredWidth ?: encoded?.get(0),
+                    height = declaredHeight ?: encoded?.get(1)
                 )
             }
         }
